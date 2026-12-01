@@ -1,0 +1,6 @@
+.godot/
+build/
+*.idsig
+*.tmp
+.DS_Store
+Thumbs.db
