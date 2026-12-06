@@ -43,7 +43,7 @@ Tüm sürümler: [github.com/aicommands79-debug/flying-employee/releases](https:
 
 SHA-256: [Mavi-Saat-6.0.0-SHA256SUMS.txt](https://github.com/aicommands79-debug/flying-employee/releases/download/v6.0.0/Mavi-Saat-6.0.0-SHA256SUMS.txt)
 
-> **Android notu:** APK, debug anahtarıyla imzalanmıştır; telefonlara kurulabilir ancak Play Store'a yüklenemez. Yalnızca `arm64-v8a` cihazlar içindir. Kurmak için bilinmeyen kaynaklardan uygulama yükleme iznini açmanız gerekir.
+> **Android notu:** APK, debug anahtarıyla imzalanmıştır; telefonlara kurulabilir ancak Play Store'a yüklenemez. Yalnızca `arm64-v8a` cihazlar içindir. Kurmak için bilinmeyen kaynaklardan uygulama yükleme iznini açmanız gerekir. Bu paket `versionCode=3` ile yeniden üretilmiştir; daha önceki bir 6.0.0 test kurulumunun üzerine güncelleme olarak kurulabilir.
 >
 > **Windows notu:** EXE imzasızdır; Windows SmartScreen ilk çalıştırmada uyarı gösterebilir. **Daha fazla bilgi → Yine de çalıştır** ile açabilirsiniz.
 >
@@ -145,7 +145,7 @@ Depoda Windows ve Android presetleri hazır gelir. Yayınlanan Web zip'i ayrı b
 Android preset'i şu anda:
 
 - Paket adı: `com.gokyuzupostasi.mavisaat`
-- Sürüm: `6.0.0` (version code `2`)
+- Sürüm: `6.0.0` (version code `3`)
 - Mimari: `arm64-v8a`
 - Yön: yatay
 - Min SDK: 24, hedef SDK: 36
