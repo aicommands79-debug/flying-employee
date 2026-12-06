@@ -23,6 +23,7 @@ const TEAL := Color("92f1d3")
 const RED := Color("fb9e91")
 const DEFAULT_AIRSPACE := Rect2(-465.0, -610.0, 970.0, 800.0)
 const FOOT_CLEARANCE := 0.24
+const HUD_UPDATE_INTERVAL := 1.0 / 12.0
 const REGION_NAMES := {"sky": "Gök Adaları", "ground": "Külova Havzası", "embers": "Kuşatma Altındaki Adalar"}
 const INCIDENTS := ["fire_rescue", "firefighting", "sealed_delivery", "jet_escort"]
 
@@ -62,6 +63,9 @@ var current_building := ""
 var location_choices: Array = []
 var movement_transition := false
 var overlay := Overlay.NONE
+var hud_elapsed := 0.0
+var hud_prompt := ""
+var indoor_environment: Environment
 var flight_stats: Dictionary = {}
 var active_id := ""
 var nav_id := "base"
@@ -122,12 +126,14 @@ func _ready() -> void:
 	pilot.configure("player")
 	add_child(pilot)
 	pilot.position = world.get_hub_spawn()
+	pilot.reset_physics_interpolation()
 	pilot.footstep.connect(_footfall)
 	craft = Airframe.new()
 	craft.name = "SirketUcağı"
 	add_child(craft)
 	_equip_current_airframe()
 	craft.position = world.get_hub_craft() + Vector3.UP * 1.25
+	craft.reset_physics_interpolation()
 	routine = Mission.new()
 	incident = Incident.new()
 	campaign = WarCampaign.new()
@@ -151,10 +157,12 @@ func _ready() -> void:
 	elif mission == campaign and saved_phase > 0:
 		campaign.resume_stage(saved_phase)
 	camera = Camera3D.new()
+	camera.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	camera.name = "SirketKamerasi"
 	camera.current = true
 	camera.far = 1600.0
 	add_child(camera)
+	Graphics.changed.connect(_apply_interior_background)
 	hud = CompanyHUD.new()
 	add_child(hud)
 	_connect_hud()
@@ -205,6 +213,8 @@ func _build_realm(destination: String) -> void:
 	nav_id = "base"
 	location_nav = ""
 	current_building = ""
+	indoor_environment = null
+	_apply_interior_background()
 	if is_instance_valid(pilot):
 		parked_at = "base"
 		flying = false
@@ -212,6 +222,8 @@ func _build_realm(destination: String) -> void:
 		pilot.show()
 		craft.position = world.get_hub_craft() + Vector3.UP * 1.25
 		craft.rotation = Vector3.ZERO
+		pilot.reset_physics_interpolation()
+		craft.reset_physics_interpolation()
 		speed = 0.0
 		walk_velocity = Vector3.ZERO
 		stride_velocity = Vector3.ZERO
@@ -238,6 +250,7 @@ func _play_chapter(chapter: int, title: String) -> void:
 		flying = true
 		parked_at = ""
 		current_building = ""
+		_apply_interior_background()
 		charge = 1.0
 		range_left = float(flight_stats.range)
 		boosting = false
@@ -248,6 +261,7 @@ func _play_chapter(chapter: int, title: String) -> void:
 		speed = 0.0 if vehicle_type == "heli" else float(flight_stats.cruise)
 		craft.position = campaign.target + Vector3(0, 39, 112)
 		craft.rotation = Vector3(flying_pitch, flying_yaw, flying_roll)
+		craft.reset_physics_interpolation()
 		pilot.hide()
 	overlay = Overlay.CINEMA
 	hud.hide()
@@ -268,6 +282,7 @@ func _cinema_finished() -> void:
 
 
 func _connect_hud() -> void:
+	hud.graphics_requested.connect(Graphics.open_panel)
 	hud.phone_requested.connect(_toggle_phone)
 	hud.close_requested.connect(_close_overlay)
 	hud.menu_requested.connect(_leave)
@@ -351,7 +366,7 @@ func _add_axis(action: StringName, axis: JoyAxis) -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if overlay == Overlay.CINEMA:
+	if overlay == Overlay.CINEMA or Graphics.panel_open:
 		return
 	if movement_transition and (event.is_action_pressed(&"company_phone") or event.is_action_pressed(&"flight_pause")):
 		get_viewport().set_input_as_handled()
@@ -377,7 +392,7 @@ func _input(event: InputEvent) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if overlay != Overlay.NONE or movement_transition:
+	if overlay != Overlay.NONE or movement_transition or Graphics.panel_open:
 		return
 	if event.is_action_pressed(&"company_interact"):
 		if flying:
@@ -593,6 +608,8 @@ func _return_to_company() -> void:
 	pilot.show()
 	craft.position = world.get_hub_craft() + Vector3.UP * 1.25
 	craft.rotation = Vector3.ZERO
+	pilot.reset_physics_interpolation()
+	craft.reset_physics_interpolation()
 	_equip_current_airframe()
 	_update_building()
 	_update_camera(0.0, true)
@@ -721,6 +738,7 @@ func _interact_on_foot() -> void:
 	boosting = false
 	parked_at = ""
 	current_building = ""
+	_apply_interior_background()
 	sound.play_cue("start")
 	var shift := create_tween()
 	shift.tween_callback(pilot.hide).set_delay(0.14)
@@ -766,6 +784,7 @@ func _landing_finished(pad_id: String, touchdown: Vector3) -> void:
 	pilot.position = exit_spot
 	pilot.show()
 	pilot.rotation.y = flying_yaw
+	pilot.reset_physics_interpolation()
 	walk_yaw = flying_yaw
 	walk_velocity = Vector3.ZERO
 	stride_velocity = Vector3.ZERO
@@ -937,6 +956,7 @@ func _location_action(index: int) -> void:
 
 func _arrive_at_floor(destination: Vector3, level: int) -> void:
 	pilot.position = destination
+	pilot.reset_physics_interpolation()
 	walk_velocity = Vector3.ZERO
 	stride_velocity = Vector3.ZERO
 	_update_building()
@@ -961,10 +981,26 @@ func _update_building() -> void:
 	if id == current_building:
 		return
 	current_building = id
+	_apply_interior_background()
 	if not id.is_empty() and not visited_places.has(id):
 		visited_places[id] = true
 		hud.flash("YENİ YER  ·  %s" % str(sites[id].title), TEAL)
 		_save()
+
+
+func _apply_interior_background() -> void:
+	if not is_instance_valid(camera):
+		return
+	var preserve_desktop := not OS.has_feature("mobile") and not OS.has_feature("web") and Graphics.atmosphere == "full"
+	if current_building.is_empty() or preserve_desktop:
+		camera.environment = null
+		return
+	if indoor_environment == null:
+		var world_environment := world.get_node("Twilight") as WorldEnvironment
+		indoor_environment = world_environment.environment.duplicate() as Environment
+		indoor_environment.background_mode = Environment.BG_COLOR
+		indoor_environment.background_color = indoor_environment.fog_light_color
+	camera.environment = indoor_environment
 
 
 func _exploration_notes() -> Array[Dictionary]:
@@ -1016,7 +1052,7 @@ func _process(delta: float) -> void:
 	craft.update_fx(delta, throttle if flying else 0.0, boosting and overlay == Overlay.NONE, flying_roll)
 	sound.update_engine(delta, throttle, boosting and overlay == Overlay.NONE, flying and overlay == Overlay.NONE)
 	_update_camera(delta)
-	_update_status()
+	_update_status(delta, rig)
 
 
 func _update_crew_attention() -> void:
@@ -1069,26 +1105,34 @@ func _update_camera(delta: float, snap: bool = false) -> void:
 	camera.fov = lerpf(camera.fov, desired_field, blend)
 
 
-func _update_status() -> void:
+func _update_status(delta := HUD_UPDATE_INTERVAL, rig: Dictionary = {}) -> void:
+	hud_elapsed += delta
 	var at := craft.position if flying else pilot.position
+	if hud_elapsed >= HUD_UPDATE_INTERVAL:
+		hud_elapsed = fposmod(hud_elapsed, HUD_UPDATE_INTERVAL)
+		hud_prompt = _interaction_prompt()
+		_update_hud_labels(at, rig)
+	_update_guidance(at)
+
+
+func _interaction_prompt() -> String:
+	if movement_transition:
+		return "Uçak manevrada…" if flying else "Asansör hareket ediyor…"
+	var key := "" if touch_mode else "E · "
+	if flying:
+		return key + "İn ve uçaktan çık" if not _landing_pad().is_empty() else ""
+	var person := _nearest_contact()
+	if not person.is_empty():
+		return key + "%s ile konuş" % str(person.name)
+	var place := _nearby_place()
+	if not place.is_empty():
+		return key + str(place.get("prompt", place.get("title", "İncele")))
+	return key + "Uçağa bin" if _can_board() else ""
+
+
+func _update_guidance(at: Vector3) -> void:
 	var target := Vector3.ZERO
 	var target_name := ""
-	var key := "" if touch_mode else "E · "
-	var prompt := key + "Uçağa bin" if not flying and _can_board() else ""
-	if flying:
-		var pad := _landing_pad()
-		if not pad.is_empty():
-			prompt = key + "İn ve uçaktan çık"
-	else:
-		var person := _nearest_contact()
-		if not person.is_empty():
-			prompt = key + "%s ile konuş" % str(person.name)
-		else:
-			var place := _nearby_place()
-			if not place.is_empty():
-				prompt = key + "%s" % str(place.get("prompt", place.get("title", "İncele")))
-	if movement_transition:
-		prompt = "Uçak manevrada…" if flying else "Asansör hareket ediyor…"
 	if mission == campaign and mission.running and not flying and _horizontal(at, mission.target) > 95.0:
 		target = craft.position + Vector3.UP * 1.2
 		target_name = "Görev için uçağa bin"
@@ -1099,17 +1143,21 @@ func _update_status() -> void:
 		var navigation: Vector3 = world.get_hub_craft() if nav_id == "base" else pois[nav_id].position
 		target = navigation + Vector3.UP * 3.0
 		target_name = str(pois[nav_id].name)
-	elif not flying and prompt.is_empty() and location_nav != current_building and sites.has(location_nav) and str(sites[location_nav].poi) == parked_at:
+	elif not flying and hud_prompt.is_empty() and location_nav != current_building and sites.has(location_nav) and str(sites[location_nav].poi) == parked_at:
 		var site: Dictionary = sites[location_nav]
 		var path: Dictionary = site_paths.get(location_nav, {})
 		target = (path.get("approach", site.position) as Vector3) + Vector3.UP * 1.0
 		target_name = str(site.title)
-	elif not flying and prompt.is_empty() and current_building.is_empty():
+	elif not flying and hud_prompt.is_empty() and current_building.is_empty():
 		target = craft.position + Vector3.UP * 0.85
 		target_name = "Park halindeki uçak"
 	var has_target := not target_name.is_empty()
 	var behind := has_target and camera.is_position_behind(target)
 	var screen := camera.unproject_position(target) if has_target else Vector2.ZERO
+	hud.update_guidance(screen, has_target, behind, at.distance_to(target) if has_target else 0.0, target_name, flying)
+
+
+func _update_hud_labels(at: Vector3, rig: Dictionary) -> void:
 	var district := "Açık hava sahası"
 	var best := 55.0
 	for point: Dictionary in pois.values():
@@ -1121,13 +1169,10 @@ func _update_status() -> void:
 	if not flying and sites.has(current_building):
 		district = str(sites[current_building].title)
 		floor = _current_floor()
-	var rig: Dictionary = mission.rig_state() if mission in [incident, campaign] else {}
 	hud.update_status({
-		"flight": flying, "prompt": prompt, "task": mission.job.get("title", "") if mission.running else "",
+		"flight": flying, "prompt": hud_prompt, "task": mission.job.get("title", "") if mission.running else "",
 		"detail": mission.detail if mission.running else (("Haritadan rota belirle" if touch_mode else "Tab · Haritadan rota belirle") if flying else ("Şirket telefonu" if touch_mode else "Tab · Şirket telefonu")),
 		"progress": mission.progress, "speed": speed, "altitude": maxf(0.0, at.y - 4.0), "charge": charge,
-		"target_name": target_name, "target_screen": screen, "target_visible": has_target and not behind,
-		"target_behind": behind, "target_distance": at.distance_to(target) if has_target else 0.0,
 		"current_district": district, "floor": floor, "phone_unread": maxi(0, known_message_count - phone_seen_count),
 		"cash": company.balance, "aircraft": company.active_aircraft,
 		"range_left": range_left, "range_max": int(flight_stats.get("range", 660)),
@@ -1249,6 +1294,8 @@ func _accept(id: String) -> void:
 			parked_at = "base"
 			craft.position = world.get_hub_craft() + Vector3.UP * 1.25
 			pilot.position = world.get_hub_spawn()
+			craft.reset_physics_interpolation()
+			pilot.reset_physics_interpolation()
 			pilot.show()
 		_equip_current_airframe()
 	elif _hangar_available() and vehicle_id != _requested_vehicle():

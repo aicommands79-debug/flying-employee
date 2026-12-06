@@ -27,17 +27,13 @@ func build(world: IslandWorld) -> void:
 	env.fog_density = 0.0019
 	env.ambient_light_color = Color("#c9b0b7")
 	env.ambient_light_energy = 0.63
-	var sky := env.sky.sky_material as ShaderMaterial
-	sky.set_shader_parameter("zenith", Color("#29243b"))
-	sky.set_shader_parameter("blue", Color("#774f64"))
-	sky.set_shader_parameter("horizon", Color("#e39b65"))
+	world.tint_atmosphere(
+		{"zenith": Color("#29243b"), "blue": Color("#774f64"), "horizon": Color("#e39b65")},
+		{"shade": Color("#4c4358"), "afterglow": Color("#e9855e")}
+	)
 	var sun := world.get_node("WarmKey") as DirectionalLight3D
 	sun.light_color = Color("#ffba85")
 	sun.rotation_degrees.x = -18.0
-	var clouds := world.get_node("CloudSea") as MeshInstance3D
-	var cloud_shader := clouds.material_override as ShaderMaterial
-	cloud_shader.set_shader_parameter("shade",Color("#4c4358"))
-	cloud_shader.set_shader_parameter("afterglow",Color("#e9855e"))
 	var fields := world.get_pois()
 	var district_count := 0
 	for id: String in fields:

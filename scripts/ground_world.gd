@@ -10,6 +10,7 @@ const ASH := Color("#625750")
 const GRASS := Color("#75816a")
 const EARTH_SHADER := preload("res://assets/basin_earth.gdshader")
 const GROUND_SKY := preload("res://assets/basin_sky.gdshader")
+const GROUND_SKY_LITE := preload("res://assets/basin_sky_lite.gdshader")
 const QUARTZ := Color("#a99484")
 const RIVER := Color("#3b7b80")
 const MILK := Color("#e4d5ae")
@@ -74,6 +75,8 @@ func build(_layout: Array = []) -> void:
 	_make_models()
 	_make_environment()
 	_set_weather()
+	_simple_sky_shader = GROUND_SKY_LITE
+	_setup_atmosphere()
 	_company_collision = StaticBody3D.new()
 	_company_collision.name = "ValleyCollision"
 	add_child(_company_collision)
@@ -132,8 +135,8 @@ func _elevation(x: float, z: float) -> float:
 	return lerpf(terrace,base,smoothstep(40,76,nearest))
 
 
-func ground_height(at: Vector3) -> float:
-	var p := (Vector2(at.x, at.z) - ORIGIN) / CELL
+func _height_at(point: Vector2) -> float:
+	var p := (point - ORIGIN) / CELL
 	var x := floori(p.x)
 	var z := floori(p.y)
 	if x < 0 or z < 0 or x >= COLS-1 or z >= ROWS-1 or _heights.is_empty():
@@ -149,8 +152,8 @@ func ground_height(at: Vector3) -> float:
 	for crossing in _crossings:
 		var a: Vector3 = crossing.a
 		var b: Vector3 = crossing.b
-		if absf(at.z-a.z) <= 4.5 and at.x >= a.x and at.x <= b.x:
-			return maxf(h, lerpf(a.y, b.y, inverse_lerp(a.x,b.x,at.x)))
+		if absf(point.y - a.z) <= 4.5 and point.x >= a.x and point.x <= b.x:
+			return maxf(h, lerpf(a.y, b.y, inverse_lerp(a.x, b.x, point.x)))
 	return h
 
 
@@ -239,6 +242,7 @@ func _transport_network() -> void:
 		var a := _on_ground(x-37, crossing_z) + Vector3.UP*0.12
 		var b := _on_ground(x+37, crossing_z) + Vector3.UP*0.12
 		_crossings.append({"a":a, "b":b})
+		_height_cache.clear()
 		_span(a-Vector3.UP*0.35,b-Vector3.UP*0.35,9.0,0.7,QUARTZ)
 		for side: float in [-1,1]:
 			var offset := Vector3(0,1.2,side*4.22)

@@ -9,6 +9,7 @@ signal menu_requested
 signal mute_requested
 signal quit_requested
 signal control_scheme_selected(scheme: String)
+signal graphics_requested
 
 const COURSE_NAMES := ["Kıyı Feneri", "Rüzgâr Geçidi", "Ay Arşivi"]
 const COURSE_NOTES := [
@@ -197,6 +198,8 @@ func _ready() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if Graphics.panel_open:
+		return
 	if is_instance_valid(_control_prompt) and _control_prompt.visible:
 		if event.is_action_pressed("ui_cancel"):
 			get_viewport().set_input_as_handled()
@@ -452,7 +455,8 @@ func _build_title() -> void:
 	_label(brand, "GÖKYÜZÜ POSTASI", 14, GOLD, _mono)
 	var header := _hbox(_title, 10)
 	header.alignment = BoxContainer.ALIGNMENT_END
-	_place(header, 1, 0, 1, 0, -377, 31, -53, 74)
+	_place(header, 1, 0, 1, 0, -520, 31, -53, 74)
+	_button(header, "GRAFİK", graphics_requested.emit, false, Vector2(105, 42), true)
 	_button(header, "KONTROLLER", _open_controls.bind(_title), false, Vector2(135, 42), true)
 	_sound_buttons.append(_button(header, "", mute_requested.emit, false, Vector2(113, 42), true))
 	_button(header, "Çıkış", quit_requested.emit, false, Vector2(73, 42))
@@ -663,6 +667,7 @@ func _build_pause() -> void:
 	_button(content, "Rotayı yeniden uç", restart_requested.emit, false, Vector2(0, 47))
 	var tools_row := _hbox(content, 10)
 	_button(tools_row, "Kontroller", _open_controls.bind(_paused), false, Vector2(0, 44)).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_button(tools_row, "Grafik", graphics_requested.emit, false, Vector2(0, 48)).size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var sound := _button(tools_row, "", mute_requested.emit, false, Vector2(0, 44), true)
 	sound.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_sound_buttons.append(sound)

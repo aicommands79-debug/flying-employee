@@ -2,7 +2,10 @@ extends Node3D
 ## Builds the inhabited islands, cliff strata and twilight atmosphere around a flight route.
 
 const SKY_SHADER := preload("res://assets/twilight.gdshader")
+const SKY_LITE_SHADER := preload("res://assets/twilight_lite.gdshader")
 const SEA_SHADER := preload("res://assets/cloud_sea.gdshader")
+const SEA_TEX_SHADER := preload("res://assets/cloud_sea_tex.gdshader")
+const CLOUD_TEXTURE := preload("res://assets/cloud_field.png")
 const WATER_SHADER := preload("res://assets/waterfall.gdshader")
 
 const THEMES := [
@@ -52,6 +55,13 @@ var _models: Dictionary = {}
 var _terrain_material: StandardMaterial3D
 var _water_material: ShaderMaterial
 var _cloud_material: ShaderMaterial
+var _atmosphere_environment: Environment
+var _full_sky: ShaderMaterial
+var _simple_sky: ShaderMaterial
+var _simple_clouds: ShaderMaterial
+var _cloud_sea: MeshInstance3D
+var _simple_sky_shader := SKY_LITE_SHADER
+var _company_clouds := false
 var _geometry_parent: Node3D
 var _endless_root: Node3D
 var _endless_chunks: Dictionary[int, Node3D] = {}
@@ -78,6 +88,7 @@ func build(layout: Array) -> void:
 	_make_environment()
 	_make_models()
 	_make_cloud_sea()
+	_setup_atmosphere()
 
 	var start := _route.front() as Vector3
 	var finish := _route.back() as Vector3
@@ -118,6 +129,7 @@ func begin_endless(seed: int, start: Vector3) -> void:
 	_make_environment()
 	_make_models()
 	_make_cloud_sea(true)
+	_setup_atmosphere()
 	_endless_root = Node3D.new()
 	_endless_root.name = "EndlessIslands"
 	add_child(_endless_root)
@@ -171,6 +183,8 @@ func shift_endless_origin(offset: Vector3) -> void:
 	_cloud_phase.x = fposmod(_cloud_phase.x, CLOUD_PERIOD)
 	_cloud_phase.y = fposmod(_cloud_phase.y, CLOUD_PERIOD)
 	_cloud_material.set_shader_parameter("origin_phase", _cloud_phase)
+	if _simple_clouds != null:
+		_simple_clouds.set_shader_parameter("origin_phase", _cloud_phase)
 
 
 func _make_endless_start(start: Vector3) -> void:
@@ -227,6 +241,7 @@ func _make_environment() -> void:
 	sky.radiance_size = Sky.RADIANCE_SIZE_64
 
 	var env := Environment.new()
+	_atmosphere_environment = env
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
@@ -258,6 +273,57 @@ func _make_environment() -> void:
 	fill.light_color = palette["fill"]
 	fill.light_energy = 0.49
 	add_child(fill)
+
+
+func _setup_atmosphere() -> void:
+	_full_sky = _atmosphere_environment.sky.sky_material as ShaderMaterial
+	add_to_group(&"atmosphere")
+	if is_inside_tree():
+		var graphics := get_tree().root.get_node_or_null("Graphics")
+		if graphics != null:
+			apply_atmosphere(graphics.atmosphere == "full")
+
+
+func apply_atmosphere(full: bool) -> void:
+	if _full_sky == null:
+		return
+	if full:
+		_atmosphere_environment.sky.sky_material = _full_sky
+		if _cloud_sea != null:
+			_cloud_sea.material_override = _cloud_material
+		return
+	if _simple_sky == null:
+		_simple_sky = _alternate_material(_full_sky, _simple_sky_shader)
+	_atmosphere_environment.sky.sky_material = _simple_sky
+	if _cloud_sea == null:
+		return
+	if _simple_clouds == null:
+		_simple_clouds = _alternate_material(_cloud_material, SEA_TEX_SHADER)
+		_simple_clouds.set_shader_parameter(&"cloud_field", CLOUD_TEXTURE)
+		_simple_clouds.set_shader_parameter(&"company_clouds", _company_clouds)
+	_cloud_sea.material_override = _simple_clouds
+
+
+func _alternate_material(source: ShaderMaterial, shader: Shader) -> ShaderMaterial:
+	var material := ShaderMaterial.new()
+	material.shader = shader
+	for uniform: Dictionary in source.shader.get_shader_uniform_list():
+		var key := StringName(uniform.name)
+		var value: Variant = source.get_shader_parameter(key)
+		if value != null:
+			material.set_shader_parameter(key, value)
+	return material
+
+
+func tint_atmosphere(sky_colors: Dictionary, sea_colors: Dictionary) -> void:
+	for key in sky_colors:
+		_full_sky.set_shader_parameter(key, sky_colors[key])
+		if _simple_sky != null:
+			_simple_sky.set_shader_parameter(key, sky_colors[key])
+	for key in sea_colors:
+		_cloud_material.set_shader_parameter(key, sea_colors[key])
+		if _simple_clouds != null:
+			_simple_clouds.set_shader_parameter(key, sea_colors[key])
 
 
 func _make_models() -> void:
@@ -323,6 +389,7 @@ func _make_cloud_sea(endless := false) -> void:
 	sea.position = Vector3(0.0, -41.0, -370.0)
 	sea.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(sea)
+	_cloud_sea = sea
 
 
 func _make_route_island(center: Vector3, radius: Vector2, depth: float, kind: int, waterfall: bool, preferred_side := 0.0) -> void:
@@ -690,4 +757,3 @@ func _commit_props() -> void:
 func _add_geometry(node: Node3D) -> void:
 	var parent := _geometry_parent if _geometry_parent != null else self
 	parent.add_child(node)
-

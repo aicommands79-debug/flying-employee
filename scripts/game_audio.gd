@@ -1,6 +1,6 @@
 extends Node
 
-const SCORE := preload("res://assets/audio/mavi-saat.wav")
+const SCORE := preload("res://assets/audio/mavi-saat.ogg")
 const MOTOR := preload("res://assets/audio/hover.wav")
 const TILE_STEP := preload("res://assets/audio/step-tile.wav")
 const PATH_STEP := preload("res://assets/audio/step-path.wav")
@@ -33,7 +33,9 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_music_bus = _ensure_bus(&"Mavi Saat Music")
 	_sound_bus = _ensure_bus(&"Mavi Saat Effects")
-	_score = _make_player(_loop(SCORE), &"Mavi Saat Music", MUSIC_LEVEL)
+	var score := SCORE.duplicate() as AudioStreamOggVorbis
+	score.loop = true
+	_score = _make_player(score, &"Mavi Saat Music", MUSIC_LEVEL)
 	_motor = _make_player(_loop(MOTOR), &"Mavi Saat Effects", -69.0)
 	_steps.append(_make_player(PATH_STEP, &"Mavi Saat Effects", -19.0))
 	_steps.append(_make_player(TILE_STEP, &"Mavi Saat Effects", -19.0))

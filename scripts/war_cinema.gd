@@ -93,6 +93,7 @@ func play(number: int, title: String, anchor: Vector3, return_camera: Camera3D) 
 	# cockpit to a roof without teleporting the pilot or changing world state.
 	_stage.global_position = anchor + Vector3.UP * 3400.0
 	_camera = Camera3D.new()
+	_camera.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	_camera.near = 0.05
 	_camera.far = 190.0
 	_stage.add_child(_camera)

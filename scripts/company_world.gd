@@ -20,6 +20,8 @@ var _company_collision: StaticBody3D
 var _surface_material: ShaderMaterial
 var _district_materials: Dictionary[bool, StandardMaterial3D] = {}
 var _moving_materials: Dictionary[Color, StandardMaterial3D] = {}
+var _height_frame := -1
+var _height_cache: Dictionary[Vector2, float] = {}
 
 
 func make_character(role: String) -> Node3D:
@@ -88,6 +90,7 @@ func build(_layout: Array = []) -> void:
 	_make_environment()
 	_make_models()
 	_make_company_atmosphere()
+	_setup_atmosphere()
 	_company_collision = StaticBody3D.new()
 	_company_collision.name = "IslandCollision"
 	add_child(_company_collision)
@@ -190,7 +193,20 @@ func get_npcs() -> Array[Dictionary]:
 
 
 func ground_height(at: Vector3) -> float:
+	var frame := Engine.get_process_frames()
+	if frame != _height_frame:
+		_height_frame = frame
+		_height_cache.clear()
 	var point := Vector2(at.x, at.z)
+	if _height_cache.has(point):
+		return _height_cache[point]
+	var height := _height_at(point)
+	if _height_cache.size() < 64:
+		_height_cache[point] = height
+	return height
+
+
+func _height_at(point: Vector2) -> float:
 	for surface in _land_surfaces:
 		if (surface["bounds"] as Rect2).has_point(point) and Geometry2D.is_point_in_polygon(point, surface["outline"]):
 			return surface["height"]
@@ -244,6 +260,9 @@ func _make_company_atmosphere() -> void:
 	clouds.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	clouds.position = Vector3(0, -46.0, -280.0)
 	add_child(clouds)
+	_cloud_material = cloud_material
+	_cloud_sea = clouds
+	_company_clouds = true
 
 
 func _process(delta: float) -> void:
@@ -753,6 +772,7 @@ func _register_surface(outline: PackedVector2Array, top_y: float) -> void:
 	for edge in outline:
 		bounds = bounds.expand(edge)
 	_land_surfaces.append({"outline": outline, "height": top_y, "bounds": bounds.grow(0.02)})
+	_height_cache.clear()
 
 
 func _surface_tile(at: Vector3, size: Vector2, color: Color) -> void:
@@ -890,6 +910,3 @@ func _box_collider(at: Vector3, size: Vector3, yaw := 0.0) -> void:
 
 func _obstacle_cell(point: Vector2) -> Vector2i:
 	return Vector2i(floori(point.x / COLLIDER_CELL), floori(point.y / COLLIDER_CELL))
-
-
-

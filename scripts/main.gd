@@ -65,6 +65,12 @@ var boosting := false
 var braking := false
 var sparks: Array[Dictionary] = []
 var effects: Array[Dictionary] = []
+var _hud_clock := 0.0
+var _menu_world: Node3D
+var _menu_art: Node3D
+var _menu_gates: Array[GateVisual] = []
+var _menu_sparks: Array[Dictionary] = []
+var _burst_materials: Dictionary = {}
 
 var world: Node3D
 var course_art: Node3D
@@ -76,15 +82,16 @@ var sound: Node
 
 func _ready() -> void:
 	_setup_controls()
-	_load_profile()
+	Graphics.apply_loaded(_load_profile())
+	Graphics.changed.connect(_save_profile)
 	if OS.has_feature("mobile"):
 		get_window().content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
-		get_viewport().scaling_3d_scale = 0.80
 	craft = CraftScene.new()
 	craft.name = "KuryeAraci"
 	add_child(craft)
 	camera = Camera3D.new()
 	camera.name = "UcusKamerasi"
+	camera.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	camera.current = true
 	camera.far = 1850.0
 	add_child(camera)
@@ -106,6 +113,7 @@ func _ready() -> void:
 	hud.race_requested.connect(_start_race)
 	hud.pause_requested.connect(_pause)
 	hud.control_scheme_selected.connect(_set_control_scheme)
+	hud.graphics_requested.connect(Graphics.open_panel)
 	hud.set_muted(muted)
 	_menu()
 	hud.set_control_scheme("pc" if control_scheme.is_empty() else control_scheme)
@@ -154,6 +162,8 @@ func _bind_axis(action: StringName, axis: JoyAxis, axis_value: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if Graphics.panel_open:
+		return
 	if event.is_action_pressed(&"flight_fullscreen"):
 		var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
@@ -182,6 +192,12 @@ func _notification(what: int) -> void:
 		_pause()
 	elif what == NOTIFICATION_WM_CLOSE_REQUEST and is_instance_valid(endless):
 		_save_endless_best()
+
+
+func _exit_tree() -> void:
+	if is_instance_valid(_menu_world) and not _menu_world.is_inside_tree():
+		_menu_world.free()
+		_menu_art.free()
 
 
 func _menu() -> void:
@@ -226,11 +242,7 @@ func _start_company() -> void:
 	mode = Mode.COMPANY
 	hud.hide_ui()
 	_clear_rivals()
-	if is_instance_valid(world):
-		world.free()
-		course_art.free()
-	world_course = -1
-	_clear_track_references()
+	_detach_track()
 	craft.hide()
 	company_mode = CompanyMode.new()
 	company_mode.name = "MaviHatHavacilik"
@@ -334,13 +346,20 @@ func _set_control_scheme(scheme: String) -> void:
 func _build_course(index: int) -> void:
 	if world_course == index:
 		return
-	if is_instance_valid(world):
-		world.free()
-		course_art.free()
+	_detach_track()
 	world_course = index
 	endless_chunks.clear()
 	var definition: Dictionary = Routes.COURSES[index]
 	route = definition.points
+	if index == 0 and is_instance_valid(_menu_world):
+		world = _menu_world
+		course_art = _menu_art
+		add_child(world)
+		add_child(course_art)
+		gates.assign(_menu_gates)
+		sparks.assign(_menu_sparks)
+		world.call("apply_atmosphere", Graphics.atmosphere == "full")
+		return
 	world = WorldScene.new()
 	world.name = "Takimadalar"
 	add_child(world)
@@ -350,7 +369,6 @@ func _build_course(index: int) -> void:
 	course_art = Node3D.new()
 	course_art.name = "UcusRotasi"
 	add_child(course_art)
-	_clear_track_references()
 	for i in range(1, route.size()):
 		var gate := GateVisual.new()
 		gate.position = route[i]
@@ -362,6 +380,27 @@ func _build_course(index: int) -> void:
 		if i in definition.sparks:
 			_make_spark(i, route, course_art)
 		_make_beacons(i, route, course_art)
+	if index == 0:
+		_menu_world = world
+		_menu_art = course_art
+		_menu_gates.assign(gates)
+		_menu_sparks.assign(sparks)
+
+
+func _detach_track() -> void:
+	_clear_bursts()
+	if is_instance_valid(world):
+		if world == _menu_world:
+			remove_child(world)
+			remove_child(course_art)
+		else:
+			world.free()
+			course_art.free()
+	world = null
+	course_art = null
+	world_course = -1
+	gates.clear()
+	sparks.clear()
 
 
 func _clear_rivals() -> void:
@@ -373,17 +412,13 @@ func _clear_rivals() -> void:
 func _start_endless(seed_value: int = -1) -> void:
 	game_mode = ENDLESS_MODE
 	course = 0
-	world_course = -1
 	_clear_rivals()
-	if is_instance_valid(world):
-		world.free()
-		course_art.free()
+	_detach_track()
 	endless = EndlessRoute.new(randi() if seed_value < 0 else seed_value)
 	endless_prior_best = endless_best
 	endless_cursor = EndlessRoute.START
 	endless_sector = 1
 	endless_chunks.clear()
-	_clear_track_references()
 	route = [EndlessRoute.START]
 	world = WorldScene.new()
 	world.name = "GeceTakimadalari"
@@ -396,12 +431,6 @@ func _start_endless(seed_value: int = -1) -> void:
 		_append_endless_chunk(id)
 	_reset_course()
 	_begin_countdown()
-
-
-func _clear_track_references() -> void:
-	gates.clear()
-	sparks.clear()
-	effects.clear()
 
 
 func _append_endless_chunk(id: int) -> void:
@@ -501,6 +530,7 @@ func _reset_course() -> void:
 	spark_count = 0
 	craft.position = route[0]
 	craft.rotation = Vector3.ZERO
+	craft.reset_physics_interpolation()
 	if craft.has_method("reset_fx"):
 		craft.reset_fx()
 	for i in gates.size():
@@ -508,9 +538,7 @@ func _reset_course() -> void:
 	for spark in sparks:
 		spark["active"] = true
 		(spark.node as Node3D).show()
-	for effect in effects:
-		(effect.node as Node3D).queue_free()
-	effects.clear()
+	_clear_bursts()
 
 
 func _physics_process(delta: float) -> void:
@@ -663,6 +691,8 @@ func _race_rank(finished: bool = false) -> int:
 
 func _process(delta: float) -> void:
 	_sync_touch()
+	var story_running := mode == Mode.COMPANY and is_instance_valid(company_mode) and company_mode.overlay == 0
+	Graphics.sample_gameplay(not Graphics.panel_open and (mode == Mode.FLIGHT or story_running))
 	if mode == Mode.COMPANY:
 		return
 	if mode != Mode.PAUSED:
@@ -682,7 +712,10 @@ func _process(delta: float) -> void:
 		_update_bursts(delta)
 		_update_camera(delta)
 	if mode in [Mode.COUNTDOWN, Mode.FLIGHT]:
-		_update_hud()
+		_hud_clock += delta
+		if _hud_clock >= 0.033:
+			_hud_clock = 0.0
+			_update_hud()
 	sound.update_engine(delta, speed / MAX_SPEED, boosting and mode == Mode.FLIGHT, mode in [Mode.COUNTDOWN, Mode.FLIGHT])
 
 
@@ -760,13 +793,13 @@ func _update_hud() -> void:
 	hud.update_run(data)
 
 
-func _load_profile() -> void:
+func _load_profile() -> ConfigFile:
 	var config := ConfigFile.new()
 	if config.load(SAVE_FILE) != OK and config.load(SAVE_FILE + ".bak") != OK:
-		return
+		return ConfigFile.new()
 	if int(config.get_value("profile", "version", 1)) > SAVE_VERSION:
 		profile_writable = false
-		return
+		return config
 	for i in records.size():
 		records[i] = _positive_profile_number(config.get_value("records", str(i), -1.0))
 	endless_best = _positive_profile_number(config.get_value("endless", "record", -1.0))
@@ -777,6 +810,7 @@ func _load_profile() -> void:
 	var saved: Variant = config.get_value("story", "decisions", [])
 	if saved is Array:
 		legacy_decisions = saved
+	return config
 
 
 func _positive_profile_number(stored: Variant) -> float:
@@ -799,6 +833,7 @@ func _save_profile() -> void:
 	config.set_value("endless", "record", endless_best)
 	if not legacy_decisions.is_empty():
 		config.set_value("story", "decisions", legacy_decisions)
+	Graphics.write_profile(config)
 	var temporary := SAVE_FILE + ".tmp"
 	if config.save(temporary) != OK:
 		return
@@ -880,7 +915,12 @@ func _burst(center: Vector3, radius: float, hue: Color) -> void:
 	course_art.add_child(holder)
 	var mesh := BoxMesh.new()
 	mesh.size = Vector3(0.15, 0.15, 0.56)
-	var material := _unlit(hue)
+	if not _burst_materials.has(hue):
+		_burst_materials[hue] = []
+	var pool: Array = _burst_materials[hue]
+	var material: StandardMaterial3D = _unlit(hue) if pool.is_empty() else pool.pop_back()
+	material.albedo_color = hue
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA if hue.a < 1.0 else BaseMaterial3D.TRANSPARENCY_DISABLED
 	for i in 12:
 		var angle := TAU * float(i) / 12.0
 		var point := Vector3(cos(angle), sin(angle), 0.0) * radius
@@ -894,7 +934,7 @@ func _update_bursts(delta: float) -> void:
 		var holder: Node3D = effect.node
 		var remaining := float(effect.remaining) - delta
 		if remaining <= 0.0:
-			holder.queue_free()
+			_release_burst(effect)
 			effects.remove_at(i)
 			continue
 		effect["remaining"] = remaining
@@ -904,6 +944,20 @@ func _update_bursts(delta: float) -> void:
 		var material: StandardMaterial3D = effect.material
 		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		material.albedo_color = hue
+
+
+func _clear_bursts() -> void:
+	for effect in effects:
+		_release_burst(effect)
+	effects.clear()
+
+
+func _release_burst(effect: Dictionary) -> void:
+	var holder: Node3D = effect.node
+	holder.hide()
+	holder.queue_free()
+	var pool: Array = _burst_materials[effect.hue]
+	pool.append(effect.material)
 
 
 func _unlit(hue: Color) -> StandardMaterial3D:

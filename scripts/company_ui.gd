@@ -17,6 +17,7 @@ signal item_equip_requested(id: String)
 signal item_use_requested(id: String)
 signal item_buy_requested(id: String)
 signal control_scheme_selected(scheme: String)
+signal graphics_requested
 
 const FlightStyle := preload("res://scripts/hud.gd")
 const INK := FlightStyle.INK
@@ -350,7 +351,6 @@ func update_status(data: Dictionary) -> void:
 	_task_progress.value = maxf(0.0, progress)
 	_prompt.text = String(data.get("prompt", ""))
 	(_prompt.get_parent() as Control).visible = not _prompt.text.is_empty()
-	_reticle.visible = not flight
 	_flight_stats.visible = flight
 	(_heading_tape.get_parent() as Control).visible = flight and data.has("heading")
 	if _heading_tape.is_visible_in_tree():
@@ -366,11 +366,15 @@ func update_status(data: Dictionary) -> void:
 		_phone_button.text = "TELEFON  %d" % _unread if _unread > 0 else "TELEFON"
 	else:
 		_phone_button.text = "TAB  ·  TELEFON  %d" % _unread if _unread > 0 else "TAB  ·  TELEFON"
-	_guide.target = data.get("target_screen", Vector2.ZERO)
-	_guide.behind = bool(data.get("target_behind", false))
-	_guide.has_target = bool(data.get("target_visible", false)) or _guide.behind
-	_guide.distance = float(data.get("target_distance", 0.0))
-	_guide.target_name = String(data.get("target_name", ""))
+
+
+func update_guidance(screen: Vector2, has_target: bool, behind: bool, distance: float, title: String, flight: bool) -> void:
+	_reticle.visible = not flight
+	_guide.target = screen
+	_guide.behind = behind
+	_guide.has_target = has_target
+	_guide.distance = distance
+	_guide.target_name = title
 	_guide.queue_redraw()
 
 
@@ -679,7 +683,8 @@ func _build_phone() -> void:
 	var wallet := FlightStyle._vbox(heading, 0)
 	_label(wallet, "BAKİYE", 11, MUTED, _mono)
 	_phone_balance = _label(wallet, "", 18, GOLD, _mono)
-	_phone_close = _button(heading, "Kapat", phone_requested.emit, false, 43)
+	_button(heading, "Grafik", graphics_requested.emit, false, 48)
+	_phone_close = _button(heading, "Kapat", phone_requested.emit, false, 48)
 	_phone_close.custom_minimum_size.x = 77.0
 	_phone_close.tooltip_text = "Telefonu kapat (Tab)"
 	var divider := ColorRect.new()
@@ -1103,6 +1108,7 @@ func _build_pause() -> void:
 	_pause_mobile = _button(scheme_row, "DOKUNMATİK", _choose_control_scheme.bind("mobile"), false, 40)
 	_pause_mobile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_refresh_scheme_buttons()
+	_button(body, "Grafik", graphics_requested.emit, false, 48)
 	_button(body, "Ana menü", menu_requested.emit, false, 47)
 
 
