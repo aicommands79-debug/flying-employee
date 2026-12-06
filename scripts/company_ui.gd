@@ -18,6 +18,7 @@ signal item_use_requested(id: String)
 signal item_buy_requested(id: String)
 signal control_scheme_selected(scheme: String)
 signal graphics_requested
+signal controls_requested
 
 const FlightStyle := preload("res://scripts/hud.gd")
 const INK := FlightStyle.INK
@@ -54,24 +55,12 @@ const ITEM_KINDS := {
 	"ammo": "MÜHİMMAT",
 }
 const VEHICLE_TYPES := {"plane": "UÇAK", "heli": "HELİKOPTER", "jet": "JET"}
-const WALK_HINT := "WASD Yürü  ·  FARE / Q-R Kamera  ·  SHIFT Koş  ·  E Etkileşim  ·  F Görev  ·  TAB Telefon"
 const TOUCH_WALK_HINT := "JOYSTICK Yürü  ·  EKRANI SÜRÜKLE Kamera"
-const FOOT_EQUIPMENT_HINT := "SOL TIK Saldır  ·  SAĞ TIK Kalkan  ·  1/2/3 Kuşan  ·  G Alet  ·  H Yiyecek"
 const TOUCH_FOOT_EQUIPMENT_HINT := "SALDIR  ·  SAVUN  ·  ALET  ·  ERZAK"
-const FLIGHT_HINTS := {
-	"plane": "W/S İrtifa  ·  A/D Dön  ·  SPACE İtki  ·  SHIFT Yavaşla  ·  E İn  ·  F Görev",
-	"heli": "W/S İleri/Geri  ·  A/D Dön  ·  R veya SPACE Yüksel  ·  C Alçal  ·  SHIFT Hassas uçuş  ·  E İn  ·  F Görev",
-	"jet": "W/S İrtifa  ·  A/D Dön  ·  SPACE İtki  ·  SHIFT Yavaşla  ·  E İn  ·  F Görev",
-}
 const TOUCH_FLIGHT_HINTS := {
 	"plane": "JOYSTICK Yön  ·  İTKİ  ·  FREN  ·  GAZ +/−  ·  İN  ·  GÖREV",
 	"heli": "JOYSTICK Yön  ·  YUKARI / AŞAĞI  ·  HOVER  ·  FREN  ·  İN  ·  GÖREV",
 	"jet": "JOYSTICK Yön  ·  İTKİ  ·  FREN  ·  HAVA FRENİ  ·  İN  ·  GÖREV",
-}
-const FLIGHT_AUX_HINTS := {
-	"plane": "FARE TEKERİ / + / −  Gaz",
-	"heli": "Z  Asılı kalma",
-	"jet": "FARE TEKERİ / + / −  Gaz  ·  X  Hız freni",
 }
 const TOUCH_FLIGHT_AUX_HINTS := {
 	"plane": "GAZ + / − düğmeleriyle ayarlanır",
@@ -135,6 +124,7 @@ var _airborne := false
 var _phone_title: Label
 var _phone_balance: Label
 var _phone_close: Button
+var _phone_tip: Label
 var _inventory_filter := "Tümü"
 var _archive_open := false
 var _inventory_filter_button: Button
@@ -357,7 +347,9 @@ func update_status(data: Dictionary) -> void:
 		_heading_tape.update_heading(float(data.heading))
 	_walk_hints.visible = not flight
 	_air_hints.visible = flight
-	_walk_hints.text = TOUCH_WALK_HINT if _control_scheme == "mobile" else WALK_HINT
+	if not flight:
+		_walk_hints.text = TOUCH_WALK_HINT if _control_scheme == "mobile" else "%s Yürü  ·  %s Koş  ·  %s Etkileşim  ·  %s Görev" % [
+			Controls.direction_hint(true), Controls.hint(&"walk_sprint"), Controls.hint(&"company_interact"), Controls.hint(&"company_action")]
 	if flight:
 		_update_flight_panel(data)
 	_update_foot_panel(data, flight)
@@ -365,7 +357,10 @@ func update_status(data: Dictionary) -> void:
 	if _control_scheme == "mobile":
 		_phone_button.text = "TELEFON  %d" % _unread if _unread > 0 else "TELEFON"
 	else:
-		_phone_button.text = "TAB  ·  TELEFON  %d" % _unread if _unread > 0 else "TAB  ·  TELEFON"
+		var phone_key := Controls.hint(&"company_phone")
+		_phone_button.text = "%s  ·  TELEFON  %d" % [phone_key, _unread] if _unread > 0 else "%s  ·  TELEFON" % phone_key
+	if is_instance_valid(_phone_tip):
+		_phone_tip.text = "" if _control_scheme == "mobile" else "%s  Telefonu kapat" % Controls.hint(&"company_phone")
 
 
 func update_guidance(screen: Vector2, has_target: bool, behind: bool, distance: float, title: String, flight: bool) -> void:
@@ -389,10 +384,22 @@ func _update_flight_panel(data: Dictionary) -> void:
 	if vehicle == "heli":
 		var hover := bool(data.get("hover_hold", false))
 		_vehicle_detail.text = "ASILI KALMA  ·  %s m/s" % vertical if hover else "ROTOR %%%d  ·  DİKEY %s m/s" % [roundi(throttle * 100.0), vertical]
-	_air_hints.text = TOUCH_FLIGHT_HINTS[vehicle] if _control_scheme == "mobile" else FLIGHT_HINTS[vehicle]
-	_aux_hints.text = TOUCH_FLIGHT_AUX_HINTS[vehicle] if _control_scheme == "mobile" else FLIGHT_AUX_HINTS[vehicle]
+	if _control_scheme == "mobile":
+		_air_hints.text = TOUCH_FLIGHT_HINTS[vehicle]
+		_aux_hints.text = TOUCH_FLIGHT_AUX_HINTS[vehicle]
+	else:
+		_air_hints.text = "%s Yön  ·  %s Yavaşla  ·  %s İn  ·  %s Görev" % [
+			Controls.direction_hint(), Controls.hint(&"flight_brake"), Controls.hint(&"company_interact"), Controls.hint(&"company_action")]
+		if vehicle == "heli":
+			_aux_hints.text = "%s / %s İrtifa  ·  %s Asılı kal" % [
+				Controls.hint(&"company_heli_up"), Controls.hint(&"company_heli_down"), Controls.hint(&"company_hover_hold")]
+		else:
+			_aux_hints.text = "%s İtki  ·  %s / %s Gaz" % [
+				Controls.hint(&"flight_boost"), Controls.hint(&"company_throttle_up"), Controls.hint(&"company_throttle_down")]
+			if vehicle == "jet":
+				_aux_hints.text += "  ·  %s Hava freni" % Controls.hint(&"company_airbrake")
 	if bool(data.get("dogfight", false)):
-		_aux_hints.text = "TOP  ·  Hava hedefini nişangâhta tut" if _control_scheme == "mobile" else "SOL TIK / K  ·  Uçak topu"
+		_aux_hints.text = "TOP  ·  Hava hedefini nişangâhta tut" if _control_scheme == "mobile" else "%s Uçak topu  ·  %s Hava freni" % [Controls.hint(&"company_attack"), Controls.hint(&"company_airbrake")]
 	_aux_hints.show()
 	_speed.text = "%d m/s" % roundi(float(data.get("speed", 0.0)))
 	_altitude.text = "%d m" % roundi(float(data.get("altitude", 0.0)))
@@ -430,7 +437,7 @@ func _update_foot_panel(data: Dictionary, flight: bool) -> void:
 	_stamina_label.text = "DAYANIKLILIK  %d / 100" % ceili(stamina)
 	_carried_weapon.text = weapon
 	_carried_weapon.visible = not weapon.is_empty()
-	_carried_gadget.text = gadget if _control_scheme == "mobile" else "G  ·  %s" % gadget
+	_carried_gadget.text = gadget if _control_scheme == "mobile" else "%s  ·  %s" % [Controls.hint(&"company_gadget"), gadget]
 	_carried_gadget.visible = not gadget.is_empty()
 	_ammo.visible = ammo >= 0
 	_ammo.text = "MÜHİMMAT  %d" % ammo
@@ -440,7 +447,9 @@ func _update_foot_panel(data: Dictionary, flight: bool) -> void:
 	if _control_scheme == "mobile":
 		_aux_hints.text = TOUCH_FOOT_EQUIPMENT_HINT if combat else ""
 	else:
-		_aux_hints.text = FOOT_EQUIPMENT_HINT if combat else "1/2/3 Kuşan  ·  G Alet  ·  H Yiyecek"
+		_aux_hints.text = "%s Alet  ·  %s Yiyecek" % [Controls.hint(&"company_gadget"), Controls.hint(&"company_food")]
+		if combat:
+			_aux_hints.text = "%s Saldır  ·  %s Kalkan  ·  %s" % [Controls.hint(&"company_attack"), Controls.hint(&"company_guard"), _aux_hints.text]
 
 
 func flash(message: String, color: Color) -> void:
@@ -583,7 +592,7 @@ func _build_status() -> void:
 	var upper_right := FlightStyle._hbox(_status, 9)
 	upper_right.alignment = BoxContainer.ALIGNMENT_END
 	FlightStyle._place(upper_right, 1, 0, 1, 0, -318, 22, -26, 66)
-	_phone_button = _button(upper_right, "TAB  ·  TELEFON", phone_requested.emit, true, 44)
+	_phone_button = _button(upper_right, "TELEFON", phone_requested.emit, true, 44)
 	_phone_button.custom_minimum_size.x = 156.0
 	_phone_button.focus_mode = Control.FOCUS_NONE
 	var pause_button := _button(upper_right, "DURAKLAT", pause_requested.emit, false, 44)
@@ -597,9 +606,10 @@ func _build_status() -> void:
 	FlightStyle._place(prompt_panel, 0.5, 1, 0.5, 1, -257, -131, 257, -78)
 	_prompt = _paragraph(prompt_panel, "", 17, WHITE)
 	FlightStyle._center(_prompt)
-	_walk_hints = _label(_status, WALK_HINT, 13, WHITE, _mono)
-	_air_hints = _label(_status, FLIGHT_HINTS.plane, 13, WHITE, _mono)
+	_walk_hints = _label(_status, "", 13, WHITE, _mono)
+	_air_hints = _label(_status, "", 13, WHITE, _mono)
 	for hint in [_walk_hints, _air_hints]:
+		hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		FlightStyle._place(hint, 0.5, 1, 0.5, 1, -380, -44, 380, -19)
 		FlightStyle._center(hint)
 	_aux_hints = _label(_status, "", 13, GOLD, _mono)
@@ -683,10 +693,11 @@ func _build_phone() -> void:
 	var wallet := FlightStyle._vbox(heading, 0)
 	_label(wallet, "BAKİYE", 11, MUTED, _mono)
 	_phone_balance = _label(wallet, "", 18, GOLD, _mono)
+	_button(heading, "Kontroller", controls_requested.emit, false, 48)
 	_button(heading, "Grafik", graphics_requested.emit, false, 48)
 	_phone_close = _button(heading, "Kapat", phone_requested.emit, false, 48)
 	_phone_close.custom_minimum_size.x = 77.0
-	_phone_close.tooltip_text = "Telefonu kapat (Tab)"
+	_phone_close.tooltip_text = "Telefonu kapat"
 	var divider := ColorRect.new()
 	divider.custom_minimum_size.y = 1.0
 	divider.color = RULE
@@ -715,8 +726,8 @@ func _build_phone() -> void:
 	body.add_child(_phone_scroll)
 	_page = FlightStyle._vbox(_phone_scroll, 12)
 	_page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var hint := _label(content, "TAB  Telefonu kapat", 11, MUTED, _mono)
-	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_phone_tip = _label(content, "", 11, MUTED, _mono)
+	_phone_tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
 
 func _show_tab(id: String) -> void:
@@ -894,7 +905,11 @@ func _build_inventory_page() -> void:
 	if equipment.is_empty():
 		_paragraph(_page, "Çanta boş.", 15, MUTED)
 		return
-	var notice := "Kuşanma ve eşya kullanımı yerde yapılır." if _airborne else "1 Tabanca  ·  2 Kılıç  ·  3 Bıçak  ·  G Seçili alet  ·  H Yiyecek"
+	var notice := "Kuşanma ve eşya kullanımı yerde yapılır." if _airborne else "Çantadan ekipman seç ve kuşan."
+	if not _airborne and _control_scheme != "mobile":
+		notice = "%s Tabanca  ·  %s Kılıç  ·  %s Bıçak  ·  %s Alet  ·  %s Yiyecek" % [
+			Controls.hint(&"company_weapon_one"), Controls.hint(&"company_weapon_two"), Controls.hint(&"company_weapon_three"),
+			Controls.hint(&"company_gadget"), Controls.hint(&"company_food")]
 	_paragraph(_page, notice, 12, MUTED, _mono)
 	var equipped := PackedStringArray()
 	for item: Dictionary in equipment:
@@ -1108,6 +1123,7 @@ func _build_pause() -> void:
 	_pause_mobile = _button(scheme_row, "DOKUNMATİK", _choose_control_scheme.bind("mobile"), false, 40)
 	_pause_mobile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_refresh_scheme_buttons()
+	_button(body, "Kontroller", controls_requested.emit, false, 48)
 	_button(body, "Grafik", graphics_requested.emit, false, 48)
 	_button(body, "Ana menü", menu_requested.emit, false, 47)
 

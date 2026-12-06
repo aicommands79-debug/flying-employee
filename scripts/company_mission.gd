@@ -101,9 +101,9 @@ func _cargo(p: Vector3, speed: float, flying: bool, pressed: bool) -> void:
 	var can_load := _service_range(p, speed, flying)
 	progress = 0.0 if phase == 0 else 0.55
 	if phase == 0:
-		detail = "F · Yükü al" if can_load else "Yükleme alanına alçal ve Shift ile yavaşla."
+		detail = "Görev · Yükü al" if can_load else "Yükleme alanına alçal ve frenle yavaşla."
 	elif phase == 1:
-		detail = "F · Kargoyu teslim et" if can_load else "Yüklü uçuyorsun. Teslimat alanında alçal ve yavaşla."
+		detail = "Görev · Kargoyu teslim et" if can_load else "Yüklü uçuyorsun. Teslimat alanında alçal ve yavaşla."
 	if not can_load or not pressed:
 		return
 	if phase == 0:
@@ -167,7 +167,7 @@ func _rescue(delta: float, p: Vector3, speed: float, flying: bool, held: bool, p
 		var scan := clampf(float(stats.get("scan_range", 45.0)) * float(settings.get("signal_strength", 1.0)), 34.0, 85.0)
 		var in_search := flying and p.distance_to(target) <= scan
 		progress = 0.12
-		detail = "F · Acil durum frekansını tara" if in_search else "Arama bölgesine yaklaş ve F ile frekansı tara."
+		detail = "Görev · Acil durum frekansını tara" if in_search else "Arama bölgesine yaklaş ve Görev düğmesiyle frekansı tara."
 		if in_search and pressed:
 			phase = 1
 			target = search_hit
@@ -178,7 +178,7 @@ func _rescue(delta: float, p: Vector3, speed: float, flying: bool, held: bool, p
 		var close := flying and _horizontal(p, target) <= 14.0 and absf(p.y - target.y) <= 12.0 and speed <= 18.0
 		action_time = move_toward(action_time, 1.65 if close and held else 0.0, delta * (1.0 if close and held else 1.7))
 		progress = 0.30 + action_time / 1.65 * 0.39
-		detail = "F’yi basılı tut · Kurtarma vinci" if close else "İşaretin üzerinde alçal ve Shift ile yavaşla."
+		detail = "F’yi basılı tut · Kurtarma vinci" if close else "İşaretin üzerinde alçal ve frenle yavaşla."
 		if action_time >= 1.65:
 			phase = 2
 			_set_station(1, "Güvenli nokta")
@@ -187,7 +187,7 @@ func _rescue(delta: float, p: Vector3, speed: float, flying: bool, held: bool, p
 	else:
 		progress = 0.78
 		var can_unload := _service_range(p, speed, flying)
-		detail = "F · Pilotu sağlık ekibine teslim et" if can_unload else "Sağlık ekibinin olduğu platforma alçal ve yavaşla."
+		detail = "Görev · Pilotu sağlık ekibine teslim et" if can_unload else "Sağlık ekibinin olduğu platforma alçal ve yavaşla."
 		if can_unload and pressed:
 			_finish(true, 100 if flight_clock < 100.0 else 65, "Pilot güvenle sağlık ekibine ulaştı.")
 

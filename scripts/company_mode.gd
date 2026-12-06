@@ -116,7 +116,6 @@ var ammo_dirty := false
 
 
 func _ready() -> void:
-	_setup_controls()
 	_load()
 	known_message_count = company.menu().get("messages", []).size()
 	var restored := company.mission(active_id)
@@ -245,6 +244,7 @@ func _remember_exploration() -> void:
 
 
 func _play_chapter(chapter: int, title: String) -> void:
+	Controls.reset_held()
 	if chapter == 4 and campaign.phase == 0:
 		# Enter the basin in flight, facing the breach below the cloud layer.
 		flying = true
@@ -283,6 +283,7 @@ func _cinema_finished() -> void:
 
 func _connect_hud() -> void:
 	hud.graphics_requested.connect(Graphics.open_panel)
+	hud.controls_requested.connect(Controls.open_panel)
 	hud.phone_requested.connect(_toggle_phone)
 	hud.close_requested.connect(_close_overlay)
 	hud.menu_requested.connect(_leave)
@@ -302,78 +303,15 @@ func _connect_hud() -> void:
 		hud.connect(&"pause_requested", _pause)
 
 
-func _setup_controls() -> void:
-	_bind_key(&"company_phone", KEY_TAB, JOY_BUTTON_BACK)
-	_bind_key(&"company_interact", KEY_E, JOY_BUTTON_X)
-	_bind_key(&"company_action", KEY_F, JOY_BUTTON_RIGHT_SHOULDER)
-	_bind_key(&"company_orbit_left", KEY_Q)
-	_bind_key(&"company_orbit_right", KEY_R)
-	_bind_key(&"company_attack", KEY_K, JOY_BUTTON_RIGHT_STICK)
-	_bind_key(&"company_guard", KEY_J, JOY_BUTTON_LEFT_STICK)
-	_bind_key(&"company_gadget", KEY_G, JOY_BUTTON_LEFT_SHOULDER)
-	_bind_key(&"company_food", KEY_H)
-	_bind_key(&"company_weapon_one", KEY_1)
-	_bind_key(&"company_weapon_two", KEY_2)
-	_bind_key(&"company_weapon_three", KEY_3)
-	_bind_key(&"company_heli_up", KEY_R)
-	_bind_key(&"company_heli_down", KEY_C)
-	_bind_key(&"company_hover_hold", KEY_Z)
-	_bind_key(&"company_airbrake", KEY_X)
-	_bind_key(&"company_throttle_up", KEY_EQUAL)
-	_bind_key(&"company_throttle_down", KEY_MINUS)
-	_add_key(&"company_throttle_up", KEY_KP_ADD)
-	_add_key(&"company_throttle_down", KEY_KP_SUBTRACT)
-	_add_mouse(&"company_attack", MOUSE_BUTTON_LEFT)
-	_add_mouse(&"company_guard", MOUSE_BUTTON_RIGHT)
-	_add_mouse(&"company_throttle_up", MOUSE_BUTTON_WHEEL_UP)
-	_add_mouse(&"company_throttle_down", MOUSE_BUTTON_WHEEL_DOWN)
-	_add_axis(&"company_heli_up", JOY_AXIS_TRIGGER_RIGHT)
-	_add_axis(&"company_heli_down", JOY_AXIS_TRIGGER_LEFT)
-
-
-func _bind_key(action: StringName, key: Key, button: int = -1) -> void:
-	if InputMap.has_action(action):
-		return
-	InputMap.add_action(action)
-	_add_key(action, key)
-	if button < 0:
-		return
-	var controller := InputEventJoypadButton.new()
-	controller.button_index = button as JoyButton
-	InputMap.action_add_event(action, controller)
-
-
-func _add_key(action: StringName, key: Key) -> void:
-	var keyboard := InputEventKey.new()
-	keyboard.physical_keycode = key
-	if not InputMap.action_has_event(action, keyboard):
-		InputMap.action_add_event(action, keyboard)
-
-
-func _add_mouse(action: StringName, button: MouseButton) -> void:
-	var input := InputEventMouseButton.new()
-	input.button_index = button
-	if not InputMap.action_has_event(action, input):
-		InputMap.action_add_event(action, input)
-
-
-func _add_axis(action: StringName, axis: JoyAxis) -> void:
-	var input := InputEventJoypadMotion.new()
-	input.axis = axis
-	input.axis_value = 1.0
-	if not InputMap.action_has_event(action, input):
-		InputMap.action_add_event(action, input)
-
-
 func _input(event: InputEvent) -> void:
-	if overlay == Overlay.CINEMA or Graphics.panel_open:
+	if overlay == Overlay.CINEMA or Graphics.panel_open or Controls.panel_open:
 		return
-	if movement_transition and (event.is_action_pressed(&"company_phone") or event.is_action_pressed(&"flight_pause")):
+	if movement_transition and (Controls.pressed(event, &"company_phone") or Controls.pause_pressed(event)):
 		get_viewport().set_input_as_handled()
 		return
-	if event.is_action_pressed(&"company_phone"):
+	if Controls.pressed(event, &"company_phone"):
 		_toggle_phone()
-	elif event.is_action_pressed(&"flight_pause"):
+	elif Controls.pause_pressed(event):
 		if overlay == Overlay.NONE:
 			_pause()
 		else:
@@ -381,39 +319,38 @@ func _input(event: InputEvent) -> void:
 	elif event is InputEventScreenDrag and touch_mode and overlay == Overlay.NONE and not flying:
 		if is_instance_valid(touch_controls) and touch_controls.owns_touch(event.index):
 			return
-		walk_yaw -= event.relative.x * 0.0042
-		walk_view_height = clampf(walk_view_height + event.relative.y * 0.012, -0.9, 2.8)
+		_look_around(event.relative * Controls.number("touch_camera_gain") * Vector2(0.0042, 0.012))
 	elif event is InputEventMouseMotion and not touch_mode and overlay == Overlay.NONE and not flying:
-		walk_yaw -= event.relative.x * 0.0033
-		walk_view_height = clampf(walk_view_height + event.relative.y * 0.010, -0.9, 2.8)
+		_look_around(event.relative * Controls.number("mouse_gain") * Vector2(0.0033, 0.010))
 	else:
 		return
 	get_viewport().set_input_as_handled()
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if overlay != Overlay.NONE or movement_transition or Graphics.panel_open:
+	if overlay != Overlay.NONE or movement_transition or Graphics.panel_open or Controls.panel_open:
 		return
-	if event.is_action_pressed(&"company_interact"):
+	if Controls.pressed(event, &"company_interact"):
 		if flying:
 			_land_nearby()
 		else:
 			_interact_on_foot()
-	elif flying and event.is_action_pressed(&"company_hover_hold") and vehicle_type == "heli":
+	elif flying and Controls.pressed(event, &"company_hover_hold") and vehicle_type == "heli":
 		hover_hold = not hover_hold
 		hud.flash("HOVER SABİTLEMESİ AÇIK" if hover_hold else "HOVER SABİTLEMESİ KAPALI", TEAL)
-	elif flying and (event.is_action_pressed(&"company_throttle_up") or event.is_action_pressed(&"company_throttle_down")):
+	elif flying and (Controls.pressed(event, &"company_throttle_up") or Controls.pressed(event, &"company_throttle_down")):
 		if vehicle_type != "heli":
-			throttle_setting = clampf(throttle_setting + (0.10 if event.is_action_pressed(&"company_throttle_up") else -0.10), 0.0, 1.0)
-	elif not flying and event.is_action_pressed(&"company_weapon_one"):
+			var step := Controls.number("throttle_step")
+			throttle_setting = clampf(throttle_setting + (step if Controls.pressed(event, &"company_throttle_up") else -step), 0.0, 1.0)
+	elif not flying and Controls.pressed(event, &"company_weapon_one"):
 		_equip_item("tabanca")
-	elif not flying and event.is_action_pressed(&"company_weapon_two"):
+	elif not flying and Controls.pressed(event, &"company_weapon_two"):
 		_equip_item("kilic")
-	elif not flying and event.is_action_pressed(&"company_weapon_three"):
+	elif not flying and Controls.pressed(event, &"company_weapon_three"):
 		_equip_item("bicak")
-	elif event.is_action_pressed(&"company_gadget"):
+	elif Controls.pressed(event, &"company_gadget"):
 		_use_item(gear.selected("gadget"))
-	elif not flying and event.is_action_pressed(&"company_food"):
+	elif not flying and Controls.pressed(event, &"company_food"):
 		_use_item("erzak")
 	else:
 		return
@@ -453,10 +390,10 @@ func _physics_process(delta: float) -> void:
 
 
 func _walk(delta: float) -> void:
-	walk_yaw += Input.get_axis(&"company_orbit_right", &"company_orbit_left") * delta * 1.4
-	var axes := Input.get_vector(&"flight_left", &"flight_right", &"flight_up", &"flight_down")
+	_look_around(Controls.camera_axes() * delta * Vector2(1.4, 2.1))
+	var axes := Controls.movement(true)
 	var desire := Basis(Vector3.UP, walk_yaw) * Vector3(axes.x, 0.0, axes.y)
-	var running := Input.is_action_pressed(&"flight_brake") and stamina > 6.0 and not guarding
+	var running := Controls.held(&"walk_sprint") and stamina > 6.0 and not guarding
 	var pace := 6.0 if running else 3.9
 	if current_building.is_empty():
 		pace = 7.2 if running else 4.5
@@ -475,6 +412,12 @@ func _walk(delta: float) -> void:
 	_update_building()
 	if desire.length_squared() > 0.035:
 		pilot.rotation.y = lerp_angle(pilot.rotation.y, atan2(-desire.x, -desire.z), 1.0 - exp(-delta * 15.0))
+
+
+func _look_around(motion: Vector2) -> void:
+	var direction := Controls.camera_direction(motion)
+	walk_yaw -= direction.x
+	walk_view_height = clampf(walk_view_height + direction.y, -0.9, 2.8)
 
 
 func _foot_step(start: Vector3, step: Vector3) -> Vector3:
@@ -530,7 +473,8 @@ func _encounter_tick(delta: float, at: Vector3) -> void:
 		encounter.jam(gadget_timer)
 		pulse_applied = true
 	var was_inside := encounter.inside
-	guarding = not flying and not gear.selected("shield").is_empty() and stamina > 1.0 and Input.is_action_pressed(&"company_guard")
+	var wants_guard := not flying and Controls.held(&"company_guard")
+	guarding = wants_guard and not gear.selected("shield").is_empty() and stamina > 1.0
 	encounter.tick(delta, at, flying)
 	if encounter.inside and not was_inside:
 		hud.flash("GÜVENLİK BÖLGESİ  ·  DRONLAR ETKİN", GOLD)
@@ -556,11 +500,11 @@ func _ground_attack() -> void:
 	strike_cooldown = float(profile.delay)
 	var strain := float(profile.get("strain", 0.0))
 	if stamina < strain:
-		hud.flash("DAYANIKLILIK YETERSİZ  ·  H ERZAK", GOLD)
+		hud.flash("DAYANIKLILIK YETERSİZ  ·  ERZAK KULLAN", GOLD)
 		return
 	var ranged := weapon == "tabanca"
 	if ranged and not gear.take("mermi"):
-		hud.flash("MERMİ BİTTİ  ·  2 KILIÇ / 3 BIÇAK", GOLD)
+		hud.flash("MERMİ BİTTİ  ·  KILIÇ VEYA BIÇAK KUŞAN", GOLD)
 		return
 	if ranged:
 		ammo_dirty = true
@@ -582,7 +526,7 @@ func _ground_hit(amount: float, source: Vector3) -> void:
 		stamina = maxf(0.0, stamina - 5.0)
 		hud.flash("KALKAN DARBEYİ EMDİ", TEAL)
 	else:
-		hud.flash("DRON İSABETİ  ·  H ERZAK", RED)
+		hud.flash("DRON İSABETİ  ·  ERZAK KULLAN", RED)
 	var armor := 0.70 if not gear.selected("armor").is_empty() else 1.0
 	health = maxf(0.0, health - amount * armor * (0.20 if blocked else 1.0))
 	sound.play_cue("guard" if blocked else "miss")
@@ -622,14 +566,16 @@ func _fly(delta: float) -> void:
 	if vehicle_type == "heli":
 		_fly_helicopter(delta)
 		return
-	var turn := Input.get_axis(&"flight_right", &"flight_left")
-	var climb := Input.get_axis(&"flight_down", &"flight_up")
+	var steering := -Controls.movement()
+	var turn := steering.x
+	var climb := steering.y
 	var jet := vehicle_type == "jet"
-	airbrake = jet and Input.is_action_pressed(&"company_airbrake")
-	var repositioning := Input.is_action_pressed(&"flight_brake")
+	airbrake = jet and Controls.held(&"company_airbrake")
+	var repositioning := Controls.held(&"flight_brake")
 	var slowing := repositioning or airbrake
 	var was_boosting := boosting
-	boosting = not slowing and range_left > 0.0 and Input.is_action_pressed(&"flight_boost") and charge > (0.012 if boosting else 0.12)
+	var throttle_boost := Controls.held(&"flight_boost")
+	boosting = not slowing and range_left > 0.0 and throttle_boost and charge > (0.012 if boosting else 0.12)
 	if boosting and not was_boosting:
 		sound.play_cue("boost")
 	var capacity := maxf(float(flight_stats.get("capacity", 1.0)), 0.5)
@@ -661,11 +607,12 @@ func _fly(delta: float) -> void:
 
 
 func _fly_helicopter(delta: float) -> void:
-	var turn := Input.get_axis(&"flight_right", &"flight_left")
-	var movement := Input.get_axis(&"flight_down", &"flight_up")
-	var ascend := maxf(Input.get_action_strength(&"company_heli_up"), Input.get_action_strength(&"flight_boost"))
+	var steering := -Controls.movement(false, true)
+	var turn := steering.x
+	var movement := steering.y
+	var ascend := Input.get_action_strength(&"company_heli_up")
 	var collective := ascend - Input.get_action_strength(&"company_heli_down")
-	var slow := Input.is_action_pressed(&"flight_brake")
+	var slow := Controls.held(&"flight_brake")
 	airbrake = false
 	boosting = false
 	charge = minf(1.0, charge + delta * 0.078)
@@ -748,6 +695,7 @@ func _interact_on_foot() -> void:
 
 
 func _takeoff_finished() -> void:
+	Controls.reset_held()
 	movement_transition = false
 	heli_motion = Vector3.ZERO
 	vertical_speed = 0.0
@@ -775,6 +723,7 @@ func _land_nearby() -> void:
 
 
 func _landing_finished(pad_id: String, touchdown: Vector3) -> void:
+	Controls.reset_held()
 	parked_at = pad_id
 	movement_transition = false
 	var side := Vector3(2.55, 0.0, 0.0)
@@ -1118,7 +1067,7 @@ func _update_status(delta := HUD_UPDATE_INTERVAL, rig: Dictionary = {}) -> void:
 func _interaction_prompt() -> String:
 	if movement_transition:
 		return "Uçak manevrada…" if flying else "Asansör hareket ediyor…"
-	var key := "" if touch_mode else "E · "
+	var key := "" if touch_mode else Controls.hint(&"company_interact") + " · "
 	if flying:
 		return key + "İn ve uçaktan çık" if not _landing_pad().is_empty() else ""
 	var person := _nearest_contact()
@@ -1171,7 +1120,7 @@ func _update_hud_labels(at: Vector3, rig: Dictionary) -> void:
 		floor = _current_floor()
 	hud.update_status({
 		"flight": flying, "prompt": hud_prompt, "task": mission.job.get("title", "") if mission.running else "",
-		"detail": mission.detail if mission.running else (("Haritadan rota belirle" if touch_mode else "Tab · Haritadan rota belirle") if flying else ("Şirket telefonu" if touch_mode else "Tab · Şirket telefonu")),
+		"detail": mission.detail if mission.running else (("Haritadan rota belirle" if touch_mode else "%s · Haritadan rota belirle" % Controls.hint(&"company_phone")) if flying else ("Şirket telefonu" if touch_mode else "%s · Şirket telefonu" % Controls.hint(&"company_phone"))),
 		"progress": mission.progress, "speed": speed, "altitude": maxf(0.0, at.y - 4.0), "charge": charge,
 		"current_district": district, "floor": floor, "phone_unread": maxi(0, known_message_count - phone_seen_count),
 		"cash": company.balance, "aircraft": company.active_aircraft,
@@ -1197,6 +1146,7 @@ func _toggle_phone() -> void:
 
 
 func _show_phone(tab: String = "messages") -> void:
+	Controls.reset_held()
 	overlay = Overlay.PHONE
 	phone_seen_count = known_message_count
 	hud.show_phone(_phone_data(), tab)
@@ -1228,6 +1178,7 @@ func _refresh_phone() -> void:
 func _open_dialog(data: Dictionary) -> void:
 	if data.is_empty():
 		return
+	Controls.reset_held()
 	overlay = Overlay.DIALOG
 	hud.show_dialog(data)
 	sound.play_cue("menu")
@@ -1237,6 +1188,7 @@ func _open_dialog(data: Dictionary) -> void:
 func _pause() -> void:
 	if overlay != Overlay.NONE or movement_transition:
 		return
+	Controls.reset_held()
 	overlay = Overlay.PAUSE
 	hud.show_pause()
 	_cursor()

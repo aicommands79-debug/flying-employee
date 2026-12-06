@@ -33,16 +33,14 @@ var _race_selector: Control
 var _flight: Control
 var _paused: Control
 var _results: Control
-var _controls: Control
-var _controls_origin: Control
-var _controls_return_focus: Control
 var _control_prompt: Control
 var _prompt_pc: Button
 var _prompt_mobile: Button
-var _scheme_pc: Button
-var _scheme_mobile: Button
 var _pc_footer: Control
 var _touch_footer: Control
+var _direction_chip: Label
+var _boost_chip: Label
+var _brake_chip: Label
 var _control_scheme := "pc"
 var _sans: SystemFont
 var _book: SystemFont
@@ -55,7 +53,6 @@ var _start_button: Button
 var _resume_button: Button
 var _pause_exit_button: Button
 var _retry_button: Button
-var _close_controls_button: Button
 var _story_progress: Label
 var _race_summary: Label
 var _endless_record: Label
@@ -180,7 +177,6 @@ func _ready() -> void:
 	_flight = _screen("Flight")
 	_paused = _screen("Pause")
 	_results = _screen("Results")
-	_controls = _screen("Controls")
 	_control_prompt = Control.new()
 	_control_prompt.name = "ControlPrompt"
 	_control_prompt.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -192,22 +188,20 @@ func _ready() -> void:
 	_build_flight()
 	_build_pause()
 	_build_results()
-	_build_controls()
 	_build_control_prompt()
+	Controls.changed.connect(_refresh_title_hints)
+	Controls.device_changed.connect(_refresh_title_hints)
 	set_muted(_muted)
 
 
 func _input(event: InputEvent) -> void:
-	if Graphics.panel_open:
+	if Graphics.panel_open or Controls.panel_open:
 		return
 	if is_instance_valid(_control_prompt) and _control_prompt.visible:
 		if event.is_action_pressed("ui_cancel"):
 			get_viewport().set_input_as_handled()
 		return
-	if is_instance_valid(_controls) and _controls.visible and event.is_action_pressed("ui_cancel"):
-		get_viewport().set_input_as_handled()
-		_close_controls()
-	elif is_instance_valid(_race_selector) and _race_selector.visible and event.is_action_pressed("ui_cancel"):
+	if is_instance_valid(_race_selector) and _race_selector.visible and event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
 		menu_requested.emit()
 
@@ -216,7 +210,7 @@ func set_control_scheme(scheme: String) -> void:
 	if scheme not in ["pc", "mobile"]:
 		return
 	_control_scheme = scheme
-	_refresh_scheme_buttons()
+	_refresh_title_hints()
 
 
 func show_control_prompt() -> void:
@@ -238,19 +232,15 @@ func _choose_control_scheme(scheme: String) -> void:
 		_start_button.grab_focus()
 
 
-func _refresh_scheme_buttons() -> void:
-	if is_instance_valid(_scheme_pc):
-		_scheme_pc.text = "BİLGİSAYAR  ✓" if _control_scheme == "pc" else "BİLGİSAYAR"
-	if is_instance_valid(_scheme_mobile):
-		_scheme_mobile.text = "DOKUNMATİK  ✓" if _control_scheme == "mobile" else "DOKUNMATİK"
-	_refresh_title_hints()
-
-
 func _refresh_title_hints() -> void:
 	if is_instance_valid(_pc_footer):
 		_pc_footer.visible = _control_scheme != "mobile"
 	if is_instance_valid(_touch_footer):
 		_touch_footer.visible = _control_scheme == "mobile"
+	if is_instance_valid(_direction_chip):
+		_direction_chip.text = Controls.direction_hint()
+		_boost_chip.text = Controls.hint(&"flight_boost")
+		_brake_chip.text = Controls.hint(&"flight_brake")
 
 
 func show_menu(data: Dictionary) -> void:
@@ -457,7 +447,7 @@ func _build_title() -> void:
 	header.alignment = BoxContainer.ALIGNMENT_END
 	_place(header, 1, 0, 1, 0, -520, 31, -53, 74)
 	_button(header, "GRAFİK", graphics_requested.emit, false, Vector2(105, 42), true)
-	_button(header, "KONTROLLER", _open_controls.bind(_title), false, Vector2(135, 42), true)
+	_button(header, "KONTROLLER", Controls.open_panel, false, Vector2(135, 42), true)
 	_sound_buttons.append(_button(header, "", mute_requested.emit, false, Vector2(113, 42), true))
 	_button(header, "Çıkış", quit_requested.emit, false, Vector2(73, 42))
 
@@ -483,17 +473,17 @@ func _build_title() -> void:
 	var footer := _hbox(_title, 10)
 	_place(footer, 0, 1, 0, 1, 54, -48, 850, -18)
 	_pc_footer = _hbox(footer, 10)
-	_keyboard(_pc_footer, "WASD")
+	_direction_chip = _keyboard(_pc_footer, Controls.direction_hint())
 	_label(_pc_footer, "Yön", 14, MUTED, _sans)
 	_gap(_pc_footer, 4, true)
-	_keyboard(_pc_footer, "SPACE")
+	_boost_chip = _keyboard(_pc_footer, Controls.hint(&"flight_boost"))
 	_label(_pc_footer, "İtki", 14, MUTED, _sans)
 	_gap(_pc_footer, 4, true)
-	_keyboard(_pc_footer, "SHIFT")
+	_brake_chip = _keyboard(_pc_footer, Controls.hint(&"flight_brake"))
 	_label(_pc_footer, "Fren", 14, MUTED, _sans)
 	_touch_footer = _hbox(footer, 9)
 	_label(_touch_footer, "DOKUNMATİK", 13, GOLD, _mono)
-	_label(_touch_footer, "Sol joystick yön verir  ·  sağdaki düğmeler eylemleri yönetir", 14, MUTED, _sans)
+	_label(_touch_footer, "Joystick yön verir  ·  Düğmeler eylemleri yönetir", 14, MUTED, _sans)
 	_refresh_title_hints()
 
 
@@ -666,7 +656,7 @@ func _build_pause() -> void:
 	_resume_button = _button(content, "UÇUŞA DÖN", resume_requested.emit, true, Vector2(0, 53))
 	_button(content, "Rotayı yeniden uç", restart_requested.emit, false, Vector2(0, 47))
 	var tools_row := _hbox(content, 10)
-	_button(tools_row, "Kontroller", _open_controls.bind(_paused), false, Vector2(0, 44)).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_button(tools_row, "Kontroller", Controls.open_panel, false, Vector2(0, 44)).size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_button(tools_row, "Grafik", graphics_requested.emit, false, Vector2(0, 48)).size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var sound := _button(tools_row, "", mute_requested.emit, false, Vector2(0, 44), true)
 	sound.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -697,38 +687,6 @@ func _build_results() -> void:
 	_retry_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var menu_button := _button(actions, "Ana menü", menu_requested.emit, false, Vector2(0, 54))
 	menu_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-
-
-func _build_controls() -> void:
-	var content := _dialog(_controls, 900)
-	_center(_label(content, "UÇUŞ REHBERİ", 13, GOLD, _mono))
-	_center(_label(content, "Kontroller", 44, WHITE, _book))
-	_line(content, 0)
-	var columns := _hbox(content, 18)
-	var arcade := _control_column(columns, "YARIŞ VE SONSUZ UÇUŞ")
-	_control_row(arcade, "WASD / OKLAR", "Yön ve irtifa")
-	_control_row(arcade, "SPACE", "İtki")
-	_control_row(arcade, "SHIFT", "Fren")
-	_control_row(arcade, "R", "Rotayı yeniden uç")
-	_control_row(arcade, "ESC", "Duraklat")
-	var story := _control_column(columns, "HİKÂYE")
-	_control_row(story, "TAB", "Şirket telefonu")
-	_control_row(story, "E / F", "Etkileşim / görev")
-	_control_row(story, "R / C / Z", "Helikopter irtifa ve sabitleme")
-	_control_row(story, "TEKERLEK / X", "Gaz / jet hava freni")
-	_control_row(story, "G / H", "Saha aleti / erzak")
-	_line(content, 0)
-	var scheme_row := _hbox(content, 10)
-	_label(scheme_row, "KONTROL TÜRÜ", 12, GOLD, _mono).custom_minimum_size.x = 118
-	_scheme_pc = _button(scheme_row, "BİLGİSAYAR", _choose_control_scheme.bind("pc"), false, Vector2(0, 42))
-	_scheme_pc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_scheme_mobile = _button(scheme_row, "DOKUNMATİK", _choose_control_scheme.bind("mobile"), false, Vector2(0, 42))
-	_scheme_mobile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_refresh_scheme_buttons()
-	_center(_label(content, "Dokunmatik düzende sol joystick yönü, sağdaki düğmeler eylemleri yönetir.", 14, MUTED, _mono))
-	_center(_label(content, "F11  Tam ekran     ·     M  Sesi aç / kapat", 14, MUTED, _mono))
-	_gap(content, 6)
-	_close_controls_button = _button(content, "GERİ DÖN", _close_controls, true, Vector2(0, 50))
 
 
 func _build_control_prompt() -> void:
@@ -769,7 +727,7 @@ func _build_control_prompt() -> void:
 
 
 func _show(screen: Control) -> void:
-	for view in [_title, _race_selector, _flight, _paused, _results, _controls]:
+	for view in [_title, _race_selector, _flight, _paused, _results]:
 		view.visible = view == screen
 
 
@@ -781,23 +739,6 @@ func _screen(screen_name: String) -> Control:
 	control.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	control.hide()
 	return control
-
-
-func _open_controls(origin: Control) -> void:
-	_controls_origin = origin
-	_controls_return_focus = get_viewport().gui_get_focus_owner()
-	_show(_controls)
-	_close_controls_button.grab_focus()
-
-
-func _close_controls() -> void:
-	_show(_controls_origin)
-	if is_instance_valid(_controls_return_focus) and _controls_return_focus.is_visible_in_tree():
-		_controls_return_focus.grab_focus()
-	elif _controls_origin == _title:
-		_start_button.grab_focus()
-	else:
-		_resume_button.grab_focus()
 
 
 func _update_segments(gate: int, total: int) -> void:
@@ -848,25 +789,13 @@ func _stat(parent: HBoxContainer) -> void:
 	_result_values.append(value)
 
 
-func _control_row(parent: Control, key: String, title: String) -> void:
-	var row := _hbox(parent, 12)
-	_keyboard(row, key, 120)
-	_label(row, title, 15, WHITE, _sans)
-
-
-func _control_column(parent: Control, heading: String) -> VBoxContainer:
-	var plate := _plate(parent, Color("#142938"), RULE, 8, Vector2(14, 12))
-	plate.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var stack := _vbox(plate, 9)
-	_label(stack, heading, 13, TEAL, _mono)
-	return stack
-
-
-func _keyboard(parent: Control, key: String, min_width: int = 0) -> void:
+func _keyboard(parent: Control, key: String, min_width: int = 0) -> Label:
 	var chip := _plate(parent, PLATE, RULE, 4, Vector2(8, 3))
 	chip.custom_minimum_size.x = min_width
 	chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_center(_label(chip, key, 13, GOLD, _mono))
+	var caption := _label(chip, key, 13, GOLD, _mono)
+	_center(caption)
+	return caption
 
 
 func _button(parent: Control, caption: String, action: Callable, primary: bool,

@@ -15,7 +15,6 @@ const PLATE := Color(0.055, 0.115, 0.17, 0.82)
 const RIM := Color(0.65, 0.79, 0.81, 0.42)
 
 const CONTEXTS := ["race", "walk", "plane", "jet", "heli"]
-const DEADZONE := 0.16
 const TAP_RELEASE := 0.075
 
 var scheme := "pc"
@@ -35,6 +34,7 @@ var _joystick_radius := 96.0
 var _touch_available := false
 var _last_size := Vector2.ZERO
 var _mouse_drag := false
+var _preview := false
 
 
 class Surface extends Control:
@@ -47,7 +47,7 @@ class Surface extends Control:
 func _ready() -> void:
 	layer = 11
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	_touch_available = OS.has_feature("mobile")
+	_touch_available = OS.has_feature("mobile") or DisplayServer.is_touchscreen_available()
 	_sans = HudStyle._system_font(["Segoe UI", "Liberation Sans", "DejaVu Sans"], 700)
 	_mono = HudStyle._system_font(["Consolas", "Liberation Mono", "DejaVu Sans Mono"], 700)
 	_root = Surface.new()
@@ -58,6 +58,7 @@ func _ready() -> void:
 	_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_root.visible = false
 	visible = false
+	Controls.changed.connect(_refresh_preferences)
 
 
 func set_scheme(value: String) -> void:
@@ -83,8 +84,27 @@ func set_runtime(shown: bool, context: String, combat := false) -> void:
 		if not active:
 			_release_all()
 		else:
-			_layout()
-			_root.queue_redraw()
+			_refresh_preferences()
+
+
+func show_preview(context: String) -> void:
+	_preview = true
+	_context = "walk" if context == "combat" else ("jet" if context == "dogfight" else context)
+	_combat = context in ["combat", "dogfight"]
+	set_process_input(false)
+	visible = true
+	_root.show()
+	_refresh_preferences()
+
+
+func _refresh_preferences() -> void:
+	if not is_inside_tree():
+		return
+	if not _preview and visible:
+		_release_all()
+	_root.modulate.a = Controls.number("touch_opacity")
+	_layout()
+	_root.queue_redraw()
 
 
 func _process(_delta: float) -> void:
@@ -174,11 +194,12 @@ func _release_held(action: StringName) -> void:
 func _schedule_release(action: StringName) -> void:
 	if _tap_releases.has(action):
 		return
-	_tap_releases[action] = true
 	var timer := get_tree().create_timer(TAP_RELEASE)
+	_tap_releases[action] = timer
 	timer.timeout.connect(func() -> void:
-		_tap_releases.erase(action)
-		_release_held(action)
+		if _tap_releases.get(action) == timer:
+			_tap_releases.erase(action)
+			_release_held(action)
 	)
 
 
@@ -193,27 +214,14 @@ func _send_action(action: StringName, pressed: bool) -> void:
 func _drag_joystick(at: Vector2) -> void:
 	var offset := (at - _joystick_center) / _joystick_radius
 	_joystick = offset.limit_length(1.0)
-	if _joystick.length() < DEADZONE:
-		_joystick = Vector2.ZERO
 	_apply_joystick()
 	_root.queue_redraw()
 
 
 func _apply_joystick() -> void:
-	_axis(&"flight_left", &"flight_right", _joystick.x)
-	_axis(&"flight_up", &"flight_down", _joystick.y)
-
-
-func _axis(negative: StringName, positive: StringName, value: float) -> void:
-	if value < -0.001:
-		Input.action_release(positive)
-		Input.action_press(negative, clampf(-value, 0.0, 1.0))
-	elif value > 0.001:
-		Input.action_release(negative)
-		Input.action_press(positive, clampf(value, 0.0, 1.0))
-	else:
-		Input.action_release(negative)
-		Input.action_release(positive)
+	var deadzone := Controls.number("touch_deadzone")
+	var strength := clampf((_joystick.length() - deadzone) / (1.0 - deadzone), 0.0, 1.0)
+	Controls.touch_direction = Controls.curve(_joystick.normalized() * strength, str(Controls.option("touch_curve")))
 
 
 func _release_all() -> void:
@@ -224,8 +232,8 @@ func _release_all() -> void:
 	_touch_actions.clear()
 	_joystick = Vector2.ZERO
 	_joystick_index = -1000
-	for action in [&"flight_left", &"flight_right", &"flight_up", &"flight_down"]:
-		Input.action_release(action)
+	_mouse_drag = false
+	Controls.touch_direction = Vector2.ZERO
 	if is_instance_valid(_root):
 		_root.queue_redraw()
 
@@ -236,37 +244,43 @@ func _layout() -> void:
 	if size.x < 2.0 or size.y < 2.0:
 		return
 	var small := size.y < 600.0
-	_joystick_radius = clampf(minf(size.x, size.y) * (0.135 if small else 0.155), 66.0, 118.0)
-	# Hız/irtifa göstergelerinin üstünde kal, alt köşedeki HUD ile çakışma.
-	_joystick_center = Vector2(26.0 + _joystick_radius * 1.15, size.y - 118.0 - _joystick_radius)
+	var left_handed := bool(Controls.option("touch_left_handed"))
+	_joystick_radius = clampf(minf(size.x, size.y) * (0.135 if small else 0.155), 66.0, 118.0) * Controls.number("touch_stick_size")
+	var reserve := 118.0 if not left_handed or _context == "race" else (193.0 if _context == "walk" else 218.0)
+	_joystick_center = Vector2(26.0 + _joystick_radius * 1.15, maxf(100.0 + _joystick_radius, size.y - reserve - _joystick_radius))
+	if left_handed:
+		_joystick_center.x = size.x - _joystick_center.x
 	_buttons.clear()
-	var scale := clampf(size.y / 720.0, 0.72, 1.18)
+	var layout_id := context_key(_context, _combat)
+	var labels := ordered_items(layout_id)
+	var panel_top := 202.0 if _context == "walk" else 225.0
+	var scale := clampf(size.y / 720.0, 0.72, 1.18) * Controls.number("touch_button_size")
+	if _context != "race":
+		var rows_height := 288.0 if layout_id == "combat" else 68.0 * ceilf(float(labels.size()) / 3.0) + 34.0
+		scale = clampf(minf(scale, minf((size.y - panel_top - 81.0) / rows_height, (size.x - 66.0) / 335.0)), 0.43, 1.55)
 	var gap := 8.0 * scale
 	var button_width := 99.0 * scale
 	var button_height := 68.0 * scale
-	var labels := _labels_for_context()
-	if _context == "jet" and _combat:
-		labels.push_front({"label": "TOP", "action": "company_attack", "hold": true, "accent": RED})
 	if _context == "race":
 		var width := 166.0 * scale
 		var right := size.x - 26.0 * scale - width
+		if left_handed:
+			right = 26.0 * scale
 		var bottom := size.y - 93.0 * scale - 12.0 * scale
-		var boost_height := 92.0 * scale
-		var brake_height := 62.0 * scale
-		var pause_height := 46.0 * scale
-		_buttons = [
-			_button(right, bottom - boost_height,
-				width, boost_height, String(labels[0].label), StringName(labels[0].action), true, GOLD, 18),
-			_button(right, bottom - boost_height - gap - brake_height,
-				width, brake_height, String(labels[1].label), StringName(labels[1].action), true, TEAL, 15),
-			_button(right, bottom - boost_height - gap - brake_height - gap - pause_height,
-				width, pause_height, String(labels[2].label), StringName(labels[2].action), false, MUTED, 13),
-		]
+		var heights := [92.0, 62.0, 46.0]
+		var fonts := [18, 15, 13]
+		for index in labels.size():
+			var item: Dictionary = labels[index]
+			var height := float(heights[index]) * scale
+			bottom -= height
+			_buttons.append(_button(right, bottom, width, height, str(item.label), StringName(item.action), bool(item.hold), item.accent, int(fonts[index])))
+			bottom -= gap
 		return
 	var right := size.x - 26.0 * scale
-	var panel_top := 202.0 if _context == "walk" else 225.0
-	var bottom := size.y - panel_top - 12.0 * scale
+	var bottom := size.y - (panel_top if not left_handed else 112.0) - 12.0 * scale
 	var left := right - button_width * 3.0 - gap * 2.0
+	if left_handed:
+		left = 26.0 * scale
 	if _context == "walk" and _combat:
 		var slot_height := 54.0 * scale
 		var total := slot_height + gap + 3.0 * button_height + gap * 2.0
@@ -317,14 +331,33 @@ func _button(x: float, y: float, width: float, height: float, label: String, act
 	}
 
 
-func _labels_for_context() -> Array:
-	match _context:
-		"walk":
-			if not _combat:
+static func context_key(context: String, combat: bool) -> String:
+	if combat:
+		return "combat" if context == "walk" else "dogfight"
+	return context
+
+
+static func ordered_items(context: String) -> Array[Dictionary]:
+	var by_action := {}
+	var ids: Array[String] = []
+	for item: Dictionary in _labels_for_context(context):
+		var id := str(item.action)
+		ids.append(id)
+		by_action[id] = item
+	var result: Array[Dictionary] = []
+	for id: String in Controls.ordered_touch_ids(context, ids):
+		result.append(by_action[id])
+	return result
+
+
+static func _labels_for_context(context: String) -> Array:
+	match context:
+		"walk", "combat":
+			if context == "walk":
 				return [
 					{"label": "ETKİLEŞİM", "action": "company_interact", "hold": false, "accent": GOLD},
 					{"label": "GÖREV", "action": "company_action", "hold": true, "accent": TEAL},
-					{"label": "KOŞ", "action": "flight_brake", "hold": true, "accent": TEAL},
+					{"label": "KOŞ", "action": "walk_sprint", "hold": true, "accent": TEAL},
 					{"label": "ALET", "action": "company_gadget", "hold": false, "accent": GOLD},
 					{"label": "ERZAK", "action": "company_food", "hold": false, "accent": MUTED},
 					{"label": "DURAKLAT", "action": "flight_pause", "hold": false, "accent": MUTED},
@@ -341,8 +374,8 @@ func _labels_for_context() -> Array:
 				{"label": "ERZAK", "action": "company_food", "hold": false, "accent": MUTED},
 				{"label": "DURAKLAT", "action": "flight_pause", "hold": false, "accent": MUTED},
 			]
-		"jet":
-			return [
+		"jet", "dogfight":
+			var entries := [
 				{"label": "İTKİ", "action": "flight_boost", "hold": true, "accent": GOLD},
 				{"label": "FREN", "action": "flight_brake", "hold": true, "accent": TEAL},
 				{"label": "HAVA FRENİ", "action": "company_airbrake", "hold": true, "accent": TEAL},
@@ -352,6 +385,9 @@ func _labels_for_context() -> Array:
 				{"label": "GÖREV", "action": "company_action", "hold": true, "accent": TEAL},
 				{"label": "DURAKLAT", "action": "flight_pause", "hold": false, "accent": MUTED},
 			]
+			if context == "dogfight":
+				entries.push_front({"label": "TOP", "action": "company_attack", "hold": true, "accent": RED})
+			return entries
 		"heli":
 			return [
 				{"label": "YUKARI", "action": "company_heli_up", "hold": true, "accent": GOLD},

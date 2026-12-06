@@ -81,9 +81,13 @@ var sound: Node
 
 
 func _ready() -> void:
-	_setup_controls()
-	Graphics.apply_loaded(_load_profile())
+	var profile := _load_profile()
+	Graphics.apply_loaded(profile)
+	Controls.apply_loaded(profile)
+	Controls.scheme = "pc" if control_scheme.is_empty() else control_scheme
 	Graphics.changed.connect(_save_profile)
+	Controls.changed.connect(_save_profile)
+	Controls.scheme_requested.connect(_set_control_scheme)
 	if OS.has_feature("mobile"):
 		get_window().content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
 	craft = CraftScene.new()
@@ -122,56 +126,17 @@ func _ready() -> void:
 	_sync_touch()
 
 
-func _setup_controls() -> void:
-	_bind(&"flight_left", [KEY_A, KEY_LEFT], JOY_BUTTON_DPAD_LEFT)
-	_bind(&"flight_right", [KEY_D, KEY_RIGHT], JOY_BUTTON_DPAD_RIGHT)
-	_bind(&"flight_up", [KEY_W, KEY_UP], JOY_BUTTON_DPAD_UP)
-	_bind(&"flight_down", [KEY_S, KEY_DOWN], JOY_BUTTON_DPAD_DOWN)
-	_bind(&"flight_boost", [KEY_SPACE], JOY_BUTTON_A)
-	_bind(&"flight_brake", [KEY_SHIFT], JOY_BUTTON_B)
-	_bind(&"flight_restart", [KEY_R], JOY_BUTTON_Y)
-	_bind(&"flight_pause", [KEY_ESCAPE], JOY_BUTTON_START)
-	_bind(&"flight_mute", [KEY_M])
-	_bind(&"flight_fullscreen", [KEY_F11])
-	_bind_axis(&"flight_left", JOY_AXIS_LEFT_X, -1)
-	_bind_axis(&"flight_right", JOY_AXIS_LEFT_X, 1)
-	_bind_axis(&"flight_up", JOY_AXIS_LEFT_Y, -1)
-	_bind_axis(&"flight_down", JOY_AXIS_LEFT_Y, 1)
-
-
-func _bind(action: StringName, keys: Array, button: int = -1) -> void:
-	if InputMap.has_action(action):
-		return
-	InputMap.add_action(action, 0.24)
-	for key: int in keys:
-		var event := InputEventKey.new()
-		event.physical_keycode = key as Key
-		InputMap.action_add_event(action, event)
-	if button >= 0:
-		var event := InputEventJoypadButton.new()
-		event.button_index = button as JoyButton
-		InputMap.action_add_event(action, event)
-
-
-func _bind_axis(action: StringName, axis: JoyAxis, axis_value: float) -> void:
-	var event := InputEventJoypadMotion.new()
-	event.axis = axis
-	event.axis_value = axis_value
-	if not InputMap.action_has_event(action, event):
-		InputMap.action_add_event(action, event)
-
-
 func _unhandled_input(event: InputEvent) -> void:
-	if Graphics.panel_open:
+	if Graphics.panel_open or Controls.panel_open:
 		return
-	if event.is_action_pressed(&"flight_fullscreen"):
+	if Controls.pressed(event, &"flight_fullscreen"):
 		var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
-	elif event.is_action_pressed(&"flight_mute"):
+	elif Controls.pressed(event, &"flight_mute"):
 		_toggle_mute()
 	elif mode == Mode.COMPANY:
 		return
-	elif event.is_action_pressed(&"flight_pause"):
+	elif Controls.pause_pressed(event):
 		if mode == Mode.PAUSED:
 			_resume()
 		elif mode in [Mode.COUNTDOWN, Mode.FLIGHT]:
@@ -180,7 +145,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_menu()
 		else:
 			return
-	elif event.is_action_pressed(&"flight_restart") and mode in [Mode.COUNTDOWN, Mode.FLIGHT, Mode.PAUSED, Mode.RESULTS]:
+	elif Controls.pressed(event, &"flight_restart") and mode in [Mode.COUNTDOWN, Mode.FLIGHT, Mode.PAUSED, Mode.RESULTS]:
 		_restart()
 	else:
 		return
@@ -201,6 +166,7 @@ func _exit_tree() -> void:
 
 
 func _menu() -> void:
+	Controls.reset_held()
 	mode = Mode.MENU
 	game_mode = RACE_MODE
 	endless = null
@@ -239,6 +205,7 @@ func _start_mode(mode_name: String) -> void:
 
 
 func _start_company() -> void:
+	Controls.reset_held()
 	mode = Mode.COMPANY
 	hud.hide_ui()
 	_clear_rivals()
@@ -305,6 +272,7 @@ func _restart() -> void:
 func _pause() -> void:
 	if mode not in [Mode.COUNTDOWN, Mode.FLIGHT]:
 		return
+	Controls.reset_held()
 	previous_mode = mode
 	mode = Mode.PAUSED
 	sound.play_cue("menu")
@@ -331,6 +299,7 @@ func _set_control_scheme(scheme: String) -> void:
 	if scheme not in ["pc", "mobile"]:
 		return
 	control_scheme = scheme
+	Controls.scheme = scheme
 	_save_profile()
 	hud.set_control_scheme(control_scheme)
 	if is_instance_valid(touch_controls):
@@ -514,6 +483,7 @@ func _finish_endless() -> void:
 
 
 func _reset_course() -> void:
+	Controls.reset_held()
 	next_gate = 0
 	missed = 0
 	integrity = 3
@@ -563,15 +533,13 @@ func _physics_process(delta: float) -> void:
 	stage_clock += delta
 	for rival in rivals:
 		rival.tick(delta)
-	var lateral := Input.get_axis(&"flight_left", &"flight_right")
-	var vertical := Input.get_axis(&"flight_down", &"flight_up")
-	var steering := Vector2(lateral, vertical)
-	if steering.length_squared() > 1.0:
-		steering = steering.normalized()
+	var steering := Controls.movement()
+	steering.y *= -1.0
 	var old_boost := boosting
 	var old_brake := braking
-	braking = Input.is_action_pressed(&"flight_brake")
-	boosting = not braking and Input.is_action_pressed(&"flight_boost") and charge > (0.018 if boosting else 0.13)
+	braking = Controls.held(&"flight_brake")
+	var throttle_boost := Controls.held(&"flight_boost")
+	boosting = not braking and throttle_boost and charge > (0.018 if boosting else 0.13)
 	if boosting and not old_boost:
 		sound.play_cue("boost")
 	if braking and not old_brake:
@@ -722,7 +690,7 @@ func _process(delta: float) -> void:
 func _sync_touch() -> void:
 	if not is_instance_valid(touch_controls):
 		return
-	var shown := control_scheme == "mobile"
+	var shown := control_scheme == "mobile" and not Controls.panel_open
 	var context := "race"
 	if mode == Mode.COMPANY:
 		if is_instance_valid(company_mode):
@@ -834,6 +802,7 @@ func _save_profile() -> void:
 	if not legacy_decisions.is_empty():
 		config.set_value("story", "decisions", legacy_decisions)
 	Graphics.write_profile(config)
+	Controls.write_profile(config)
 	var temporary := SAVE_FILE + ".tmp"
 	if config.save(temporary) != OK:
 		return

@@ -12,7 +12,7 @@ config_version=5
 
 config/name="Mavi Saat"
 config/description="Mavi Hat’ın son seferi. Gök Adaları ile Külova arasındaki savaşı 21 görevde yaşa."
-config/version="6.1.0"
+config/version="6.1.1"
 run/main_scene="res://mavi_saat.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 run/max_fps=60
@@ -21,6 +21,7 @@ config/icon="res://assets/icon.svg"
 [autoload]
 
 Graphics="*res://scripts/graphics.gd"
+Controls="*res://scripts/control_settings.gd"
 
 [display]
 

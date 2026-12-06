@@ -231,7 +231,7 @@ func _rescue(delta: float, p: Vector3, speed: float, flying: bool, held: bool, p
 		0:
 			var scanner := str(context.get("gadget", "")) == "tarayici" and bool(context.get("gadget_pulse", false))
 			var in_signal := p.distance_to(target) <= (80.0 if scanner else 37.0)
-			detail = "F · Ada’nın işaretini doğrula" if flying and in_signal else "Dumana yaklaş. Tarayıcı, yardım işaretini daha uzaktan doğrular."
+			detail = "Görev · Ada’nın işaretini doğrula" if flying and in_signal else "Dumana yaklaş. Tarayıcı, yardım işaretini daha uzaktan doğrular."
 			if flying and in_signal and (pressed or scanner):
 				phase = 1
 				progress = 0.24
@@ -257,7 +257,7 @@ func _rescue(delta: float, p: Vector3, speed: float, flying: bool, held: bool, p
 		2:
 			progress = 0.78
 			var ready := _foot_range(p, target, 13.0) and not flying
-			detail = "F · Ada’yı sağlık ekibine teslim et" if ready else "Üs platformuna in, sonra Ada’yı sağlık ekibine teslim et."
+			detail = "Görev · Ada’yı sağlık ekibine teslim et" if ready else "Üs platformuna in, sonra Ada’yı sağlık ekibine teslim et."
 			if ready and pressed:
 				var report := "Sıkışan kemer bıçakla kesildi. Ada güvenle sağlık ekibine ulaştı." if _knife_used else "Kemer tokası açıldı. Ada güvenle sağlık ekibine ulaştı."
 				_finish(true, 100 if _flight_time < 130.0 else 76, report)
@@ -304,7 +304,7 @@ func _fight_fire(delta: float, p: Vector3, speed: float, flying: bool, held: boo
 	var altitude := p.y - base.y
 	var can_release := flying and _horizontal(p, base) <= 18.0 and altitude >= 5.5 and altitude <= 23.0 and speed <= 26.0
 	progress = 0.25 + 0.23 * _hotspot
-	detail = "F · Su bırak  ·  Kova %d/%d" % [_water, _water_capacity()] if can_release else "Kırmızı işaretin üzerinde alçal ve yavaşla. Kova %d/%d." % [_water, _water_capacity()]
+	detail = "Görev · Su bırak  ·  Kova %d/%d" % [_water, _water_capacity()] if can_release else "Kırmızı işaretin üzerinde alçal ve yavaşla. Kova %d/%d." % [_water, _water_capacity()]
 	if not can_release or not pressed or _water <= 0:
 		return
 	_water -= 1
@@ -338,7 +338,7 @@ func _deliver(delta: float, p: Vector3, flying: bool, pressed: bool, context: Di
 		elif not can_pickup:
 			detail = "Dronlar noktayı koruyor. Sis işaretini kullan ya da alanı güvene al."
 		else:
-			detail = "F · Mühürlü dosyayı al"
+			detail = "Görev · Mühürlü dosyayı al"
 		if can_pickup and pressed:
 			_document_bypassed = drones > 0 and _disruption_time > 0.0
 			phase = 1
@@ -348,7 +348,7 @@ func _deliver(delta: float, p: Vector3, flying: bool, pressed: bool, context: Di
 			_set_target(_document_points[1], "Mühürlü evrak · Teslim masası")
 			cue.emit("DOSYA ALINDI  ·  MÜHÜR SAĞLAM", GOLD)
 	else:
-		detail = "F · Dosyayı mühürlü teslim et" if on_foot else "Doğu İskelesi’ne in. İstasyonun teslim masasına yürü."
+		detail = "Görev · Dosyayı mühürlü teslim et" if on_foot else "Doğu İskelesi’ne in. İstasyonun teslim masasına yürü."
 		if on_foot and pressed:
 			_finish(true, 100 if _document_bypassed or _flight_time < 120.0 else 82, "Dosya mührü bozulmadan teslim edildi. Yetkili alıcıyı seç.")
 

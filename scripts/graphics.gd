@@ -196,7 +196,7 @@ func _apply_light(light: DirectionalLight3D) -> void:
 
 
 func open_panel() -> void:
-	if panel_open:
+	if panel_open or Controls.panel_open:
 		return
 	if not is_instance_valid(_panel):
 		_panel = (load(PANEL_SCRIPT) as Script).new() as CanvasLayer
