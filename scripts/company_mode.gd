@@ -3,6 +3,10 @@ extends Node3D
 signal exit_requested
 
 const World := preload("res://scripts/company_world.gd")
+const GroundWorld := preload("res://scripts/ground_world.gd")
+const BurnedSky := preload("res://scripts/burned_sky.gd")
+const WarCampaign := preload("res://scripts/war_campaign.gd")
+const Cinema := preload("res://scripts/war_cinema.gd")
 const Company := preload("res://scripts/company.gd")
 const CompanyHUD := preload("res://scripts/company_ui.gd")
 const Airframe := preload("res://scripts/company_craft.gd")
@@ -19,12 +23,19 @@ const TEAL := Color("92f1d3")
 const RED := Color("fb9e91")
 const DEFAULT_AIRSPACE := Rect2(-465.0, -610.0, 970.0, 800.0)
 const FOOT_CLEARANCE := 0.24
+const REGION_NAMES := {"sky": "Gök Adaları", "ground": "Külova Havzası", "embers": "Kuşatma Altındaki Adalar"}
 const INCIDENTS := ["fire_rescue", "firefighting", "sealed_delivery", "jet_escort"]
 
-enum Overlay { NONE, PHONE, PAUSE, DIALOG, RESULT, PLACE }
+enum Overlay { NONE, PHONE, PAUSE, DIALOG, RESULT, PLACE, CINEMA }
 
 var company := Company.new()
 var world: World
+var realm := "sky"
+var campaign: WarCampaign
+var cinema: Cinema
+var pending_final: Dictionary = {}
+var incoming_dispatch := false
+var saved_phase := 0
 var interiors: Interiors
 var hud: CompanyHUD
 var mission: Node3D
@@ -45,6 +56,7 @@ var outdoor_points: Array[Dictionary] = []
 var places_by_id: Dictionary = {}
 var visited_places: Dictionary = {}
 var known_notes: Dictionary = {}
+var exploration_by_world: Dictionary = {}
 var location_nav := ""
 var current_building := ""
 var location_choices: Array = []
@@ -103,21 +115,8 @@ func _ready() -> void:
 	_setup_controls()
 	_load()
 	known_message_count = company.menu().get("messages", []).size()
-	world = World.new()
-	add_child(world)
-	world.build()
-	pois = world.get_pois()
-	contacts = world.get_npcs()
-	airspace = world.get_map_bounds()
-	sites = world.get_interior_sites()
-	interiors = Interiors.new()
-	interiors.name = "CokKatliYapilar"
-	add_child(interiors)
-	interiors.build(sites)
-	for path: Dictionary in interiors.debug_sites():
-		site_paths[str(path.id)] = path
-	outdoor_points = world.get_landmark_interactions()
-	_index_places()
+	var restored := company.mission(active_id)
+	_build_realm(str(restored.get("realm", realm)))
 	pilot = Actor.new()
 	pilot.name = "Pilot"
 	pilot.configure("player")
@@ -131,9 +130,14 @@ func _ready() -> void:
 	craft.position = world.get_hub_craft() + Vector3.UP * 1.25
 	routine = Mission.new()
 	incident = Incident.new()
+	campaign = WarCampaign.new()
+	cinema = Cinema.new()
+	add_child(cinema)
+	cinema.finished.connect(_cinema_finished)
 	add_child(routine)
 	add_child(incident)
-	for controller in [routine, incident]:
+	add_child(campaign)
+	for controller in [routine, incident, campaign]:
 		controller.cue.connect(_mission_cue)
 		controller.ended.connect(_mission_ended)
 	mission = routine
@@ -144,6 +148,8 @@ func _ready() -> void:
 	if not active_id.is_empty() and not _begin_assignment(company.mission(active_id)):
 		active_id = ""
 		_equip_current_airframe()
+	elif mission == campaign and saved_phase > 0:
+		campaign.resume_stage(saved_phase)
 	camera = Camera3D.new()
 	camera.name = "SirketKamerasi"
 	camera.current = true
@@ -161,6 +167,104 @@ func _ready() -> void:
 		welcome["body"] += " Telefonundaki Rehber ile adalardaki binaların girişini de bulabilirsin."
 		_open_dialog(welcome)
 		_save()
+	elif restored.has("chapter") and mission.running and saved_phase == 0:
+		_play_chapter(int(restored.chapter), str(restored.title))
+
+
+func _build_realm(destination: String) -> void:
+	if is_instance_valid(world):
+		_remember_exploration()
+		world.free()
+		interiors.free()
+	realm = destination
+	var journal: Dictionary = exploration_by_world.get("ground" if realm == "ground" else "sky", {})
+	visited_places = _read_string_set(journal.get("places", []))
+	known_notes = _read_string_set(journal.get("notes", []))
+	world = GroundWorld.new() if realm == "ground" else World.new()
+	add_child(world)
+	world.build()
+	if realm == "embers":
+		var damage := BurnedSky.new()
+		world.add_child(damage)
+		damage.build(world)
+	pois = world.get_pois()
+	contacts = world.get_npcs().duplicate()
+	_retire_dispatcher()
+	airspace = world.get_map_bounds()
+	sites = world.get_interior_sites()
+	interiors = Interiors.new()
+	interiors.name = "CokKatliYapilar"
+	add_child(interiors)
+	interiors.build(sites)
+	site_paths.clear()
+	places_by_id.clear()
+	for path: Dictionary in interiors.debug_sites():
+		site_paths[str(path.id)] = path
+	outdoor_points = world.get_landmark_interactions()
+	_index_places()
+	nav_id = "base"
+	location_nav = ""
+	current_building = ""
+	if is_instance_valid(pilot):
+		parked_at = "base"
+		flying = false
+		pilot.position = world.get_hub_spawn()
+		pilot.show()
+		craft.position = world.get_hub_craft() + Vector3.UP * 1.25
+		craft.rotation = Vector3.ZERO
+		speed = 0.0
+		walk_velocity = Vector3.ZERO
+		stride_velocity = Vector3.ZERO
+		walk_yaw = 0.0
+		_update_camera(0.0, true)
+
+
+func _retire_dispatcher() -> void:
+	if realm != "embers":
+		return
+	for person in contacts.duplicate():
+		if person.id == "selin":
+			person.node.hide()
+			contacts.erase(person)
+
+
+func _remember_exploration() -> void:
+	exploration_by_world["ground" if realm == "ground" else "sky"] = {"places": visited_places.keys(), "notes": known_notes.keys()}
+
+
+func _play_chapter(chapter: int, title: String) -> void:
+	if chapter == 4 and campaign.phase == 0:
+		# Enter the basin in flight, facing the breach below the cloud layer.
+		flying = true
+		parked_at = ""
+		current_building = ""
+		charge = 1.0
+		range_left = float(flight_stats.range)
+		boosting = false
+		heli_motion = Vector3.ZERO
+		flying_yaw = 0.0
+		flying_pitch = -0.26 if vehicle_type != "heli" else 0.0
+		flying_roll = 0.0
+		speed = 0.0 if vehicle_type == "heli" else float(flight_stats.cruise)
+		craft.position = campaign.target + Vector3(0, 39, 112)
+		craft.rotation = Vector3(flying_pitch, flying_yaw, flying_roll)
+		pilot.hide()
+	overlay = Overlay.CINEMA
+	hud.hide()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	cinema.play(chapter, title, craft.position if flying else pilot.position, camera)
+
+
+func _cinema_finished() -> void:
+	hud.show()
+	overlay = Overlay.NONE
+	_update_camera(0.0, true)
+	if not pending_final.is_empty():
+		var report := pending_final
+		pending_final = {}
+		_show_report(true, report.quality, report.reason)
+	else:
+		_cursor()
 
 
 func _connect_hud() -> void:
@@ -247,6 +351,8 @@ func _add_axis(action: StringName, axis: JoyAxis) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if overlay == Overlay.CINEMA:
+		return
 	if movement_transition and (event.is_action_pressed(&"company_phone") or event.is_action_pressed(&"flight_pause")):
 		get_viewport().set_input_as_handled()
 		return
@@ -258,7 +364,7 @@ func _input(event: InputEvent) -> void:
 		else:
 			_close_overlay()
 	elif event is InputEventScreenDrag and touch_mode and overlay == Overlay.NONE and not flying:
-		if is_instance_valid(touch_controls) and touch_controls.is_ui_point(event.position):
+		if is_instance_valid(touch_controls) and touch_controls.owns_touch(event.index):
 			return
 		walk_yaw -= event.relative.x * 0.0042
 		walk_view_height = clampf(walk_view_height + event.relative.y * 0.012, -0.9, 2.8)
@@ -317,7 +423,15 @@ func _physics_process(delta: float) -> void:
 	_encounter_tick(delta, at)
 	var held := Input.is_action_pressed(&"company_action")
 	var tapped := Input.is_action_just_pressed(&"company_action")
-	if mission == incident:
+	if mission == campaign:
+		var context := _incident_context()
+		context["forward"] = _direction(flying_yaw, flying_pitch)
+		context["firing"] = Input.is_action_pressed(&"company_attack")
+		var before := campaign.phase
+		campaign.tick(delta, at, speed, flying, held, tapped, flight_stats, context)
+		if campaign.running and before != campaign.phase:
+			_save()
+	elif mission == incident:
 		incident.tick(delta, at, speed, flying, held, tapped, flight_stats, _incident_context())
 	else:
 		routine.tick(delta, at, speed, flying, held, tapped, flight_stats)
@@ -362,7 +476,11 @@ func _foot_step(start: Vector3, step: Vector3) -> Vector3:
 func _begin_assignment(row: Dictionary) -> bool:
 	if row.is_empty():
 		return false
-	if str(row.get("type", "")) in INCIDENTS:
+	if row.has("chapter"):
+		if not campaign.begin(row, pois, {"ground_height": world.ground_height}):
+			return false
+		mission = campaign
+	elif str(row.get("type", "")) in INCIDENTS:
 		var points := {}
 		for id: String in ["gozlemevi", "iskele", "sinyal", "enkaz"]:
 			if site_paths.has(id):
@@ -389,6 +507,8 @@ func _encounter_tick(delta: float, at: Vector3) -> void:
 	gadget_timer = move_toward(gadget_timer, 0.0, delta)
 	strike_cooldown = move_toward(strike_cooldown, 0.0, delta)
 	var zone := incident.encounter_zone() if mission == incident and incident.running else {}
+	if mission == campaign and campaign.running:
+		zone = campaign.encounter_zone()
 	var previous := encounter.zone_id
 	encounter.sync(zone)
 	if gadget_timer > 0.0 and (not pulse_applied or previous != encounter.zone_id) and not encounter.zone_id.is_empty():
@@ -562,7 +682,7 @@ func _finish_flight_step(next: Vector3, delta: float) -> void:
 	next = _avoid_building(next, delta)
 	if edge and visual_time - last_limit_notice >= 4.0:
 		last_limit_notice = visual_time
-		hud.flash("HAVA SAHASI SINIRI  ·  ADALARA DÖN", GOLD)
+		hud.flash("HAVA SAHASI SINIRI  ·  HAVZAYA DÖN" if realm == "ground" else "HAVA SAHASI SINIRI  ·  ADALARA DÖN", GOLD)
 	var previous_range := range_left
 	range_left = maxf(0.0, range_left - _horizontal(craft.position, next) * (1.1 if boosting else 0.94))
 	if vehicle_type == "heli":
@@ -723,12 +843,6 @@ func _index_places() -> void:
 		var id := String(entry.get("id", ""))
 		if not id.is_empty():
 			places_by_id[id] = entry
-	for id in visited_places.keys():
-		if not sites.has(id):
-			visited_places.erase(id)
-	for id in known_notes.keys():
-		if not places_by_id.has(id):
-			known_notes.erase(id)
 
 
 func _nearby_place() -> Dictionary:
@@ -883,6 +997,8 @@ func _horizontal(a: Vector3, b: Vector3) -> float:
 
 
 func _process(delta: float) -> void:
+	if overlay == Overlay.CINEMA:
+		return
 	visual_time += delta
 	if not flying or movement_transition:
 		var moving := stride_velocity if overlay == Overlay.NONE and not movement_transition else Vector3.ZERO
@@ -893,7 +1009,7 @@ func _process(delta: float) -> void:
 	if vehicle_type == "heli" and flying:
 		throttle = power_display
 	craft.set_searchlight(flying and mission.searchlight())
-	var rig := incident.rig_state() if mission == incident else {}
+	var rig: Dictionary = mission.rig_state() if mission in [incident, campaign] else {}
 	rig.merge({"airbrake": airbrake, "hover_hold": hover_hold, "vertical_speed": vertical_speed, "rotor_active": flying or movement_transition}, true)
 	craft.set_mission_rig(rig)
 	craft.set_landing_gear(not flying or movement_transition or not _landing_pad().is_empty())
@@ -973,7 +1089,10 @@ func _update_status() -> void:
 				prompt = key + "%s" % str(place.get("prompt", place.get("title", "İncele")))
 	if movement_transition:
 		prompt = "Uçak manevrada…" if flying else "Asansör hareket ediyor…"
-	if mission.running and (flying or _horizontal(at, mission.target) <= 28.0):
+	if mission == campaign and mission.running and not flying and _horizontal(at, mission.target) > 95.0:
+		target = craft.position + Vector3.UP * 1.2
+		target_name = "Görev için uçağa bin"
+	elif mission.running and (mission == campaign or flying or _horizontal(at, mission.target) <= 28.0):
 		target = mission.target
 		target_name = mission.target_name
 	elif flying and pois.has(nav_id):
@@ -1002,7 +1121,7 @@ func _update_status() -> void:
 	if not flying and sites.has(current_building):
 		district = str(sites[current_building].title)
 		floor = _current_floor()
-	var rig := incident.rig_state() if mission == incident else {}
+	var rig: Dictionary = mission.rig_state() if mission in [incident, campaign] else {}
 	hud.update_status({
 		"flight": flying, "prompt": prompt, "task": mission.job.get("title", "") if mission.running else "",
 		"detail": mission.detail if mission.running else (("Haritadan rota belirle" if touch_mode else "Tab · Haritadan rota belirle") if flying else ("Şirket telefonu" if touch_mode else "Tab · Şirket telefonu")),
@@ -1015,6 +1134,7 @@ func _update_status() -> void:
 		"vehicle_type": vehicle_type, "vehicle_name": str(flight_stats.get("name", vehicle_id)),
 		"vehicle_loan": vehicle_id != company.active_aircraft, "throttle": power_display,
 		"vertical_speed": vertical_speed, "hover_hold": hover_hold, "heading": -rad_to_deg(flying_yaw),
+		"dogfight": mission == campaign and campaign.is_dogfight(),
 		"health": health, "stamina": stamina, "ammo": gear.count("mermi"),
 		"equipped_weapon": gear.label(gear.selected("weapon")), "equipped_gadget": gear.label(gear.selected("gadget")),
 		"combat": encounter.inside and encounter.remaining() > 0, "hostiles": maxi(0, encounter.remaining()), "guarding": guarding,
@@ -1047,6 +1167,7 @@ func _phone_data() -> Dictionary:
 		"player_position": craft.position if flying else pilot.position, "active_nav": nav_id,
 		"mission_active": not active_id.is_empty(),
 		"map_bounds": airspace, "locations": sites, "visited_locations": visited_places.keys(),
+		"region": REGION_NAMES[realm],
 		"location_notes": _exploration_notes(), "location_nav": location_nav,
 		"equipment": gear.menu(company.balance, _hangar_available()), "loadout": gear.slots.duplicate(),
 		"vehicle_name": str(flight_stats.get("name", vehicle_id)), "vehicle_loan": vehicle_id != company.active_aircraft,
@@ -1090,6 +1211,10 @@ func _close_overlay() -> void:
 			hud.hide_mission_result()
 		Overlay.NONE: return
 	overlay = Overlay.NONE
+	if incoming_dispatch:
+		incoming_dispatch = false
+		_show_phone("messages")
+		return
 	_cursor()
 
 
@@ -1104,20 +1229,36 @@ func _accept(id: String) -> void:
 		hud.flash("ÖNCE ETKİN GÖREVİ TAMAMLA", GOLD)
 		return
 	var row: Dictionary = company.mission(id)
+	if not company.can_start(id):
+		hud.flash("ÖNCE AÇIK GÖREVİ TAMAMLA", GOLD)
+		return
+	var destination := str(row.get("realm", "sky"))
+	if destination != realm:
+		_build_realm(destination)
 	var required := str(row.get("vehicle", ""))
-	if not required.is_empty() and vehicle_id != required and not _hangar_available():
+	if not row.has("chapter") and not required.is_empty() and vehicle_id != required and not _hangar_available():
 		hud.flash("GÖREV ARACINI TESLİM ALMAK İÇİN ANA ÜSSE İN", GOLD)
 		return
-	if not company.can_start(id) or not _begin_assignment(row):
+	if not _begin_assignment(row):
 		hud.flash("BU GÖREV ŞU AN AÇIK DEĞİL", GOLD)
 		return
 	active_id = id
-	if _hangar_available() and vehicle_id != _requested_vehicle():
+	if row.has("chapter") and vehicle_id != _requested_vehicle():
+		if flying:
+			flying = false
+			parked_at = "base"
+			craft.position = world.get_hub_craft() + Vector3.UP * 1.25
+			pilot.position = world.get_hub_spawn()
+			pilot.show()
+		_equip_current_airframe()
+	elif _hangar_available() and vehicle_id != _requested_vehicle():
 		_equip_current_airframe()
 	_save()
 	_close_overlay()
 	hud.flash("GÖREV ALINDI  ·  %s" % str(mission.job.title), TEAL)
 	sound.play_cue("start")
+	if row.has("chapter"):
+		_play_chapter(int(row.chapter), str(row.title))
 
 
 func _abandon() -> void:
@@ -1138,6 +1279,14 @@ func _mission_cue(message: String, color: Color) -> void:
 
 
 func _mission_ended(success: bool, quality: int, reason: String) -> void:
+	if success and active_id == "hat-21":
+		pending_final = {"quality": quality, "reason": reason}
+		_play_chapter(22, "Son vardiya")
+		return
+	_show_report(success, quality, reason)
+
+
+func _show_report(success: bool, quality: int, reason: String) -> void:
 	outcome_quality = quality
 	awaiting_decision = success
 	overlay = Overlay.RESULT
@@ -1166,9 +1315,14 @@ func _claim(choice: int) -> void:
 		hud.flash(str(payment.get("message", "RAPOR ALINAMADI")), RED)
 		return
 	awaiting_decision = false
+	var cleared_id := active_id
 	active_id = ""
 	mission.clear()
 	encounter.clear()
+	if bool(payment.get("first_clear", false)):
+		incoming_dispatch = cleared_id in ["hat-03", "hat-18"]
+		if cleared_id == "hat-18":
+			_build_realm("embers")
 	_restore_parked_airframe()
 	known_message_count = company.menu().get("messages", []).size()
 	_save()
@@ -1338,25 +1492,36 @@ func _load() -> void:
 	if config.load(SAVE_PATH) != OK and config.load(SAVE_PATH + ".bak") != OK:
 		return
 	company.load_profile(config.get_value("company", "profile", {}))
+	var saved_realm := str(config.get_value("company", "realm", "sky"))
+	realm = saved_realm if saved_realm in ["sky", "ground", "embers"] else "sky"
 	gear.load_profile(config.get_value("equipment", "inventory", {}))
 	var candidate := str(config.get_value("company", "active_id", ""))
 	if not candidate.is_empty() and company.can_start(candidate):
 		active_id = candidate
+		saved_phase = maxi(0, int(config.get_value("company", "phase", 0)))
 	intro_seen = bool(config.get_value("company", "intro_seen", false))
 	phone_seen_count = maxi(0, int(config.get_value("company", "phone_seen", 0)))
-	visited_places = _read_string_set(config.get_value("exploration", "places", []))
-	known_notes = _read_string_set(config.get_value("exploration", "notes", []))
+	var saved_journals: Variant = config.get_value("exploration", "worlds", {})
+	if saved_journals is Dictionary:
+		for key: String in ["sky", "ground"]:
+			if saved_journals.get(key) is Dictionary:
+				exploration_by_world[key] = saved_journals[key]
+	if exploration_by_world.is_empty():
+		exploration_by_world["sky"] = {"places": config.get_value("exploration", "places", []), "notes": config.get_value("exploration", "notes", [])}
 
 
 func _save() -> void:
 	var config := ConfigFile.new()
 	config.set_value("company", "profile", company.profile())
+	config.set_value("company", "realm", realm)
 	config.set_value("company", "active_id", active_id)
+	if is_instance_valid(campaign) and mission == campaign and not active_id.is_empty():
+		config.set_value("company", "phase", campaign.phase)
 	config.set_value("company", "intro_seen", intro_seen)
 	config.set_value("company", "phone_seen", phone_seen_count)
 	config.set_value("equipment", "inventory", gear.profile())
-	config.set_value("exploration", "places", visited_places.keys())
-	config.set_value("exploration", "notes", known_notes.keys())
+	_remember_exploration()
+	config.set_value("exploration", "worlds", exploration_by_world)
 	var tmp := SAVE_PATH + ".tmp"
 	if config.save(tmp) != OK:
 		return

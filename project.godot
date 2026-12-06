@@ -3,8 +3,8 @@ config_version=5
 [application]
 
 config/name="Mavi Saat"
-config/description="Mavi Hat’ta helikopter kurtarmaları, yangın görevleri, gizli teslimatlar ve jet eskortu."
-config/version="5.1.0"
+config/description="Mavi Hat’ın son seferi. Gök Adaları ile Külova arasındaki savaşı 21 görevde yaşa."
+config/version="6.0.0"
 run/main_scene="res://mavi_saat.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 config/icon="res://assets/icon.svg"

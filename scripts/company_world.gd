@@ -108,7 +108,7 @@ func build(_layout: Array = []) -> void:
 	_build_landmarks()
 	_commit_props()
 	_add_crew("selin", "Selin", Vector3(-8.5, 7, 3), -2.62)
-	_add_crew("mert", "Mert", Vector3(7.0, 7, 5.1), -1.67)
+	_add_crew("mert", "Mert", Vector3(5.0, 7, 4.5), -1.67)
 	_add_crew("narin", "Narin", Vector3(6, 7, -16), 2.65)
 
 

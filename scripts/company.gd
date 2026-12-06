@@ -10,7 +10,7 @@ const RANGE_UPGRADE_METERS := 185
 const CAMPAIGN_END := "son-frekans"
 const INCIDENT_END := "acik-sema"
 
-const CONTRACTS := [
+const LEGACY_CONTRACTS := [
 	{
 		"id": "soguk-zincir", "type": "cargo", "title": "Soğuk zincir", "contact": "selin",
 		"zone": "Kıyı Limanı → Üs Hangarı", "route": ["liman", "base"], "range": 510, "reward": 420, "reputation": 1, "min_rep": 0,
@@ -173,6 +173,8 @@ const CONTACTS := {
 }
 
 var balance := OPENING_BALANCE
+var chapters: Array = preload("res://scripts/war_jobs.gd").contracts()
+var contracts: Array = chapters + LEGACY_CONTRACTS
 var reputation := 0
 var active_aircraft := STARTER
 var _owned := {STARTER: true}
@@ -183,6 +185,13 @@ var _completed: Dictionary = {}
 func profile() -> Dictionary:
 	return {"version": SCHEMA_VERSION, "balance": balance, "reputation": reputation, "active_aircraft": active_aircraft,
 		"aircraft": _owned.duplicate(), "upgrades": _levels.duplicate(), "completed": _completed.duplicate(true)}
+
+
+func campaign_progress() -> int:
+	for index in chapters.size():
+		if not _completed.has(chapters[index].id):
+			return index
+	return chapters.size()
 
 
 func load_profile(data: Variant) -> void:
@@ -210,10 +219,10 @@ func load_profile(data: Variant) -> void:
 			_levels[upgrade.id] = _read_int(stored_levels.get(upgrade.id, 0), 0, 0, upgrade.prices.size())
 	var stored_missions: Variant = data.get("completed", {})
 	if stored_missions is Dictionary:
-		for mission_data in CONTRACTS:
+		for mission_data in contracts:
 			var entry: Variant = stored_missions.get(mission_data.id)
 			if not entry is Dictionary:
-				break
+				continue
 			var decision := _read_int(entry.get("choice", -1), -1, -1, mission_data.choices.size() - 1)
 			_completed[mission_data.id] = {
 				"choice": decision, "count": _read_int(entry.get("count", 1), 1, 1, 1_000_000),
@@ -223,8 +232,12 @@ func load_profile(data: Variant) -> void:
 
 func menu() -> Dictionary:
 	var missions: Array[Dictionary] = []
-	for data in CONTRACTS:
+	for data in chapters:
 		missions.append(mission(data.id))
+	var archive: Array[Dictionary] = []
+	if _completed.has(LEGACY_CONTRACTS[0].id) or campaign_progress() == chapters.size():
+		for data in LEGACY_CONTRACTS:
+			archive.append(mission(data.id))
 	var aircraft: Array[Dictionary] = []
 	for data in AIRFRAMES:
 		var row: Dictionary = data.duplicate()
@@ -249,15 +262,15 @@ func menu() -> Dictionary:
 		row["status"] = "max" if level == row.max_level else ("available" if row.available else "locked")
 		upgrades.append(row)
 	return {"company": COMPANY_NAME, "balance": balance, "reputation": reputation, "active_aircraft": active_aircraft,
-		"range": flight_stats().range, "completed": _completed.size(), "total": CONTRACTS.size(),
-		"missions": missions, "aircraft": aircraft, "upgrades": upgrades, "messages": _messages()}
+		"range": flight_stats().range, "completed": campaign_progress(), "total": chapters.size(),
+		"missions": missions, "archive": archive, "aircraft": aircraft, "upgrades": upgrades, "messages": _messages()}
 
 
 func mission(id: String) -> Dictionary:
 	var index := _contract_index(id)
 	if index < 0:
 		return {}
-	var row: Dictionary = CONTRACTS[index].duplicate(true)
+	var row: Dictionary = contracts[index].duplicate(true)
 	var entry: Dictionary = _completed.get(id, {})
 	row["range"] = _scaled_range(int(row.range))
 	row["name"] = row.title
@@ -268,7 +281,7 @@ func mission(id: String) -> Dictionary:
 	row["available"] = row.reason.is_empty()
 	row["status"] = ("replay" if row.completed else "available") if row.available else "locked"
 	row["next_reward"] = _base_reward(row, not row.completed)
-	row["contact_name"] = CONTACTS[row.contact].name
+	row["contact_name"] = CONTACTS.get(row.contact, {}).get("name", row.contact)
 	var vehicle := str(row.get("vehicle", ""))
 	if not vehicle.is_empty():
 		row["vehicle_name"] = _catalogue_row(AIRFRAMES, vehicle).get("name", vehicle)
@@ -287,14 +300,14 @@ func contact(id: String) -> Dictionary:
 	if not CONTACTS.has(id):
 		return {}
 	var row: Dictionary = CONTACTS[id].duplicate()
-	if id == "selin" and _completed.size() == CONTRACTS.size():
-		row["body"] = "Kurtarma ekibi görevde. Telefonunda önceki sözleşmeleri yeniden uçabilirsin. Her tekrar şirket gelirine yazılır."
-	elif id == "selin" and not _completed.is_empty():
-		row["recommended_mission"] = CONTRACTS[_completed.size()].id
-		row["body"] = "Bir sonraki sözleşme görev panosunda. Uçağın menzili yetmiyorsa Mert’in mağazasından yeni uçak ya da menzil yükseltmesi alabilirsin."
-	elif id == "narin" and _completed.has("kayip-isaret"):
-		row["recommended_mission"] = "acik-koridor"
-		row["body"] = "Ada defteri getirdiğinden beri geceleri buradaki fenerlerden yanıt geliyor. Bora’nın açık koridoru doğrulanırsa burna uçabileceğiz."
+	if campaign_progress() < chapters.size():
+		var next: Dictionary = chapters[campaign_progress()]
+		row["recommended_mission"] = next.id
+		if id == "selin" or next.contact == id:
+			row["body"] = next.body
+	else:
+		row["recommended_mission"] = ""
+		row["body"] = "Selin’in telsizi artık sessiz. Kurtardığımız kafile bugün ilk ortak postasını gönderdi."
 	return row
 
 
@@ -312,7 +325,7 @@ func complete(id: String, success: bool, choice: int = -1, quality: int = 0) -> 
 	var blocking := _mission_problem(index)
 	if not blocking.is_empty():
 		return _problem(blocking)
-	var row: Dictionary = CONTRACTS[index]
+	var row: Dictionary = contracts[index]
 	var previous: Dictionary = _completed.get(id, {})
 	var first_clear := previous.is_empty()
 	if first_clear and not row.choices.is_empty() and (choice < 0 or choice >= row.choices.size()):
@@ -328,6 +341,8 @@ func complete(id: String, success: bool, choice: int = -1, quality: int = 0) -> 
 	reputation += rep
 	var body := str(selected.get("aftermath", row.outcome)) if first_clear else "Tekrar uçuşu tamamlandı. Önceki hikâye kararı kayıtlı kaldı."
 	var ending := ""
+	if first_clear and id == "hat-21":
+		ending = "Selin’in son vardiyası"
 	if first_clear and id == CAMPAIGN_END:
 		var epilogue := _epilogue()
 		ending = epilogue.title
@@ -377,7 +392,8 @@ func buy_upgrade(id: String) -> Dictionary:
 
 func aircraft_for_mission(id: String) -> String:
 	var index := _contract_index(id)
-	return str(CONTRACTS[index].get("vehicle", active_aircraft)) if index >= 0 else active_aircraft
+	var vehicle := str(contracts[index].get("vehicle", "")) if index >= 0 else ""
+	return active_aircraft if vehicle.is_empty() else vehicle
 
 
 func flight_stats(vehicle_id: String = "") -> Dictionary:
@@ -397,16 +413,18 @@ func _scaled_range(meters: int) -> int:
 
 
 func _contract_index(id: String) -> int:
-	for index in CONTRACTS.size():
-		if CONTRACTS[index].id == id:
+	for index in contracts.size():
+		if contracts[index].id == id:
 			return index
 	return -1
 
 
 func _mission_problem(index: int) -> String:
-	var row: Dictionary = CONTRACTS[index]
-	if index > 0 and not _completed.has(CONTRACTS[index - 1].id):
-		return "Önce %s sözleşmesini tamamla." % CONTRACTS[index - 1].title
+	var row: Dictionary = contracts[index]
+	if index > 0 and index != chapters.size() and not _completed.has(contracts[index - 1].id):
+		return "Önce %s sözleşmesini tamamla." % contracts[index - 1].title
+	if index < chapters.size():
+		return ""
 	if reputation < int(row.min_rep):
 		return "En az %d itibar gerekiyor." % row.min_rep
 	var required_range := _scaled_range(int(row.range))
@@ -459,19 +477,23 @@ func _incident_epilogue() -> Dictionary:
 
 func _messages() -> Array[Dictionary]:
 	var messages: Array[Dictionary] = []
+	var progress := campaign_progress()
+	if progress < chapters.size():
+		var next: Dictionary = chapters[progress]
+		messages.append(_message("emir-" + str(next.id), CONTACTS.get(next.contact, {}).get("name", next.contact), next.title, next.body))
 	if _completed.has(INCIDENT_END):
 		var epilogue := _incident_epilogue()
 		messages.append(_message("acik-sema-raporu", "Selin", epilogue.title, epilogue.body))
 	if _completed.has(CAMPAIGN_END):
 		var epilogue := _epilogue()
 		messages.append(_message("gece-arsivi", "Selin", epilogue.title, epilogue.body))
-	for index in range(CONTRACTS.size() - 1, -1, -1):
-		var row: Dictionary = CONTRACTS[index]
+	for index in range(contracts.size() - 1, -1, -1):
+		var row: Dictionary = contracts[index]
 		if not _completed.has(row.id):
 			continue
 		var decision := _decision(row.id)
 		var body: String = row.choices[decision].aftermath if decision >= 0 else row.outcome
-		messages.append(_message(row.id, CONTACTS[row.contact].name, row.title, body))
+		messages.append(_message(row.id, CONTACTS.get(row.contact, {}).get("name", row.contact), row.title, body))
 	messages.append(_message("hos-geldin", "Selin", "Mavi Hat’a hoş geldin", "Görev panosundan ilk sözleşmeyi seç. Mert hangarda filo ve menzil konusunda yardımcı olabilir."))
 	return messages
 

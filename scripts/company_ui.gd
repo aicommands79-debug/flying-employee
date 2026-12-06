@@ -135,6 +135,7 @@ var _phone_title: Label
 var _phone_balance: Label
 var _phone_close: Button
 var _inventory_filter := "Tümü"
+var _archive_open := false
 var _inventory_filter_button: Button
 var _heading_tape: HeadingTape
 var _tabs: Dictionary = {}
@@ -386,6 +387,8 @@ func _update_flight_panel(data: Dictionary) -> void:
 		_vehicle_detail.text = "ASILI KALMA  ·  %s m/s" % vertical if hover else "ROTOR %%%d  ·  DİKEY %s m/s" % [roundi(throttle * 100.0), vertical]
 	_air_hints.text = TOUCH_FLIGHT_HINTS[vehicle] if _control_scheme == "mobile" else FLIGHT_HINTS[vehicle]
 	_aux_hints.text = TOUCH_FLIGHT_AUX_HINTS[vehicle] if _control_scheme == "mobile" else FLIGHT_AUX_HINTS[vehicle]
+	if bool(data.get("dogfight", false)):
+		_aux_hints.text = "TOP  ·  Hava hedefini nişangâhta tut" if _control_scheme == "mobile" else "SOL TIK / K  ·  Uçak topu"
 	_aux_hints.show()
 	_speed.text = "%d m/s" % roundi(float(data.get("speed", 0.0)))
 	_altitude.text = "%d m" % roundi(float(data.get("altitude", 0.0)))
@@ -762,8 +765,19 @@ func _build_messages_page() -> void:
 		if String(mission.get("status", "")) == "available":
 			_add_mission(mission, active)
 	for mission: Dictionary in missions:
-		if String(mission.get("status", "")) != "available":
+		if String(mission.get("status", "")) == "replay":
 			_add_mission(mission, active)
+	var archive: Array = _phone_data.get("archive", [])
+	if not archive.is_empty():
+		_button(_page, "Eski sözleşme arşivini kapat" if _archive_open else "Eski sözleşme arşivini aç", _toggle_archive, false, 44)
+		if _archive_open:
+			for contract: Dictionary in archive:
+				_add_mission(contract, active)
+
+
+func _toggle_archive() -> void:
+	_archive_open = not _archive_open
+	_rebuild_phone()
 
 
 func _add_inbox(messages: Array) -> void:
@@ -791,6 +805,8 @@ func _add_inbox(messages: Array) -> void:
 		_label(entry, String(selected.get("name", "")), 12, TEAL, _mono)
 		_paragraph(entry, String(selected.get("title", "")), 19, WHITE, _serif)
 	_paragraph(entry, String(selected.get("body", "")), 15, MUTED)
+	if _message.begins_with("emir-") and not bool(_phone_data.get("mission_active", false)):
+		_button(entry, "Bu görevi kabul et", mission_requested.emit.bind(_message.trim_prefix("emir-")), true, 46)
 
 
 func _select_message(index: int, records: Array) -> void:
@@ -813,6 +829,8 @@ func _add_mission(mission: Dictionary, active: bool) -> void:
 	var entry := _card(_page)
 	var header := FlightStyle._hbox(entry, 12)
 	var summary := String(type_names.get(mission.get("type", ""), "GÖREV"))
+	if mission.has("chapter"):
+		summary = "BÖLÜM %02d / 21" % int(mission.chapter)
 	if status == "replay":
 		summary += "  ·  YENİDEN UÇUŞ"
 	_label(header, summary, 11, TEAL if available else MUTED, _mono).size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -824,14 +842,14 @@ func _add_mission(mission: Dictionary, active: bool) -> void:
 		_paragraph(entry, zone, 13, MUTED, _mono)
 	var required_vehicle := String(mission.get("vehicle_name", ""))
 	var needs_base := (
-		not required_vehicle.is_empty()
+		not mission.has("chapter") and not required_vehicle.is_empty()
 		and required_vehicle != String(_phone_data.get("vehicle_name", ""))
 		and not bool(_phone_data.get("vehicle_parked", false))
 	)
 	if not required_vehicle.is_empty():
 		var loaned := bool(mission.get("loaner", false))
 		var vehicle_note := "Ödünç araç  ·  %s" % required_vehicle if loaned else "Görev aracı  ·  %s" % required_vehicle
-		_paragraph(entry, vehicle_note + "  ·  Değişim ana üste yapılır.", 13, GOLD)
+		_paragraph(entry, vehicle_note + ("  ·  Şirket tarafından tahsis edilir." if mission.has("chapter") else "  ·  Değişim ana üste yapılır."), 13, GOLD)
 	if available:
 		if not active:
 			_paragraph(entry, String(mission.get("body", "")), 14, MUTED)
@@ -1013,7 +1031,7 @@ func _add_upgrade(upgrade: Dictionary, parked: bool) -> void:
 
 
 func _build_map_page() -> void:
-	_section(_page, "Bölge haritası", "SEYRÜSEFER")
+	_section(_page, str(_phone_data.get("region", "Bölge haritası")), "SEYRÜSEFER")
 	var places: Dictionary = _phone_data.get("pois", {})
 	var player: Vector3 = _phone_data.get("player_position", Vector3.ZERO)
 	var point := String(_phone_data.get("active_nav", ""))

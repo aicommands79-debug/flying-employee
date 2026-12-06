@@ -77,6 +77,9 @@ var sound: Node
 func _ready() -> void:
 	_setup_controls()
 	_load_profile()
+	if OS.has_feature("mobile"):
+		get_window().content_scale_aspect = Window.CONTENT_SCALE_ASPECT_EXPAND
+		get_viewport().scaling_3d_scale = 0.80
 	craft = CraftScene.new()
 	craft.name = "KuryeAraci"
 	add_child(craft)
@@ -701,7 +704,10 @@ func _sync_touch() -> void:
 			shown = false
 	else:
 		shown = shown and mode == Mode.FLIGHT
-	touch_controls.set_runtime(shown, context)
+	var combat := context == "walk" and company_mode.encounter.inside and company_mode.encounter.remaining() > 0
+	if context == "jet" and company_mode.mission == company_mode.campaign:
+		combat = company_mode.campaign.is_dogfight()
+	touch_controls.set_runtime(shown, context, combat)
 
 
 func _update_camera(delta: float, snap: bool = false) -> void:

@@ -20,6 +20,7 @@ const TAP_RELEASE := 0.075
 
 var scheme := "pc"
 var _context := "race"
+var _combat := false
 var _root: Surface
 var _sans: SystemFont
 var _mono: SystemFont
@@ -69,11 +70,12 @@ func set_scheme(value: String) -> void:
 		_root.visible = false
 
 
-func set_runtime(shown: bool, context: String) -> void:
+func set_runtime(shown: bool, context: String, combat := false) -> void:
 	var active := scheme == "mobile" and shown
-	if context in CONTEXTS and context != _context:
+	if context in CONTEXTS and (context != _context or combat != _combat):
 		_release_all()
 		_context = context
+		_combat = combat
 		_layout()
 	if visible != active:
 		visible = active
@@ -199,7 +201,7 @@ func _drag_joystick(at: Vector2) -> void:
 
 func _apply_joystick() -> void:
 	_axis(&"flight_left", &"flight_right", _joystick.x)
-	_axis(&"flight_up", &"flight_down", -_joystick.y)
+	_axis(&"flight_up", &"flight_down", _joystick.y)
 
 
 func _axis(negative: StringName, positive: StringName, value: float) -> void:
@@ -240,9 +242,11 @@ func _layout() -> void:
 	_buttons.clear()
 	var scale := clampf(size.y / 720.0, 0.72, 1.18)
 	var gap := 8.0 * scale
-	var button_width := 82.0 * scale
-	var button_height := 56.0 * scale
+	var button_width := 99.0 * scale
+	var button_height := 68.0 * scale
 	var labels := _labels_for_context()
+	if _context == "jet" and _combat:
+		labels.push_front({"label": "TOP", "action": "company_attack", "hold": true, "accent": RED})
 	if _context == "race":
 		var width := 166.0 * scale
 		var right := size.x - 26.0 * scale - width
@@ -263,8 +267,8 @@ func _layout() -> void:
 	var panel_top := 202.0 if _context == "walk" else 225.0
 	var bottom := size.y - panel_top - 12.0 * scale
 	var left := right - button_width * 3.0 - gap * 2.0
-	if _context == "walk":
-		var slot_height := 38.0 * scale
+	if _context == "walk" and _combat:
+		var slot_height := 54.0 * scale
 		var total := slot_height + gap + 3.0 * button_height + gap * 2.0
 		var top := bottom - total
 		for i in 3:
@@ -316,6 +320,15 @@ func _button(x: float, y: float, width: float, height: float, label: String, act
 func _labels_for_context() -> Array:
 	match _context:
 		"walk":
+			if not _combat:
+				return [
+					{"label": "ETKİLEŞİM", "action": "company_interact", "hold": false, "accent": GOLD},
+					{"label": "GÖREV", "action": "company_action", "hold": true, "accent": TEAL},
+					{"label": "KOŞ", "action": "flight_brake", "hold": true, "accent": TEAL},
+					{"label": "ALET", "action": "company_gadget", "hold": false, "accent": GOLD},
+					{"label": "ERZAK", "action": "company_food", "hold": false, "accent": MUTED},
+					{"label": "DURAKLAT", "action": "flight_pause", "hold": false, "accent": MUTED},
+				]
 			return [
 				{"label": "SİLAH 1", "action": "company_weapon_one", "hold": false, "accent": MUTED},
 				{"label": "SİLAH 2", "action": "company_weapon_two", "hold": false, "accent": MUTED},
@@ -376,6 +389,10 @@ func _hit_button(at: Vector2) -> int:
 
 func is_ui_point(at: Vector2) -> bool:
 	return _hit_button(at) >= 0 or _joystick_center.distance_to(at) <= _joystick_radius * 1.18
+
+
+func owns_touch(index: int) -> bool:
+	return index == _joystick_index or _touch_actions.has(index)
 
 
 func _draw_surface(surface: Control) -> void:

@@ -252,7 +252,7 @@ func _refresh_title_hints() -> void:
 
 func show_menu(data: Dictionary) -> void:
 	var best := float(data.get("endless_best", -1.0))
-	_story_progress.text = "Şirket görevleri ve ada keşfi"
+	_story_progress.text = "Gök Adaları ve Külova  ·  21 görev"
 	_endless_record.text = "Rekor  %s" % _format_distance(best) if best >= 0.0 else "Uçuşun sınırını sen belirle"
 	var records: Array = data.get("race_records", [])
 	var recorded := 0
